@@ -65,28 +65,14 @@ const SettingsPage = () => {
   const [firstName, setFirstName] = React.useState(user.firstName);
   const [lastName, setLastName] = React.useState(user.lastName);
   const [email, setEmail] = React.useState(user.email);
-  const [businessName, setBusinessName] = React.useState(user.businessName);
-  const [businessCategory, setBusinessCategory] = React.useState(user.businessCategory);
-  const [city, setCity] = React.useState(user.city);
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!firstName.trim() || !businessName.trim()) {
-      showToast({
-        variant: 'danger',
-        title: 'Campos requeridos',
-        description: 'El nombre de contacto y el nombre del negocio son obligatorios.',
-      });
-      return;
-    }
 
     updateUserProfile({
       firstName: firstName.trim(),
       lastName: lastName.trim(),
       email: email.trim(),
-      businessName: businessName.trim(),
-      businessCategory,
-      city: city.trim(),
     });
 
     showToast({
@@ -210,14 +196,10 @@ const SettingsPage = () => {
         </div>
       </Card>
 
-      <Alert variant="info">
-        Los cambios de perfil realizados abajo actualizan únicamente el estado local del navegador mientras no exista un servidor conectado.
-      </Alert>
-
       <Card padding="lg">
         <CardHeader>
           <div>
-            <CardTitle>Perfil del propietario y negocio</CardTitle>
+            <CardTitle>Perfil del propietario</CardTitle>
             <p className="text-xs text-ink-muted mt-0.5">
               Esta información se refleja en el saludo del dashboard, el menú lateral y el contexto del asistente IA.
             </p>
@@ -249,33 +231,6 @@ const SettingsPage = () => {
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             required
-          />
-
-          <div className="grid sm:grid-cols-2 gap-4">
-            <Input
-              label="Nombre comercial del negocio"
-              value={businessName}
-              onChange={(e) => setBusinessName(e.target.value)}
-              required
-            />
-            <Select
-              label="Giro comercial"
-              value={businessCategory}
-              onChange={(e) => setBusinessCategory(e.target.value)}
-            >
-              <option value="Cafeterías">Cafeterías</option>
-              <option value="Restaurantes">Restaurantes</option>
-              <option value="Tiendas">Tiendas</option>
-              <option value="Servicios profesionales">Servicios profesionales</option>
-              <option value="Salud">Salud</option>
-              <option value="Otros servicios">Otros servicios</option>
-            </Select>
-          </div>
-
-          <Input
-            label="Ciudad y estado"
-            value={city}
-            onChange={(e) => setCity(e.target.value)}
           />
 
           <div className="pt-2 flex justify-end">
