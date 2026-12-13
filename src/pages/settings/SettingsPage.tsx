@@ -1,14 +1,12 @@
 import React from 'react';
 import { Sun, Moon, Monitor, Check } from 'lucide-react';
 import {
-  Alert,
   Badge,
   Button,
   Card,
   CardHeader,
   CardTitle,
   Input,
-  Select,
   useToast,
 } from '../../components/ui';
 import { useApp } from '../../store/AppContext';
