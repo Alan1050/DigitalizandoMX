@@ -47,19 +47,90 @@ export default function PaymentsPage() {
 
   React.useEffect(() => { void Promise.resolve().then(load); }, [load]);
 
-  const submitAccount = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!activeBusiness || saving) return;
-    setSaving(true);
-    try {
-      const response = await registerPeyAccount(activeBusiness.businessId, { alias, name, clabe, entity, acknowledgedPeyTermsRead: true, accountOwnershipConfirmed: true, ...(taxId.trim() ? { taxId: taxId.trim().toUpperCase() } : {}) });
-      setAccount(response.data);
-      setClabe(''); setTaxId('');
-      showToast({ variant: 'success', title: 'Solicitud enviada a Pey', description: 'La cuenta quedó pendiente de validación. Los pagos seguirán deshabilitados hasta que Pey la active.' });
-    } catch (error) {
-      showToast({ variant: 'danger', title: 'No se pudo registrar la cuenta', description: error instanceof Error ? error.message : 'Comprueba los datos e inténtalo de nuevo.' });
-    } finally { setSaving(false); }
-  };
+
+const submitAccount = async (
+  event: React.FormEvent<HTMLFormElement>,
+): Promise<void> => {
+  event.preventDefault();
+
+  if (!activeBusiness || saving) return;
+
+  if (!account?.canRegister) {
+    showToast({
+      variant: "warning",
+      title: "Registro bloqueado",
+      description: "Pey todavía no está habilitado para recibir registros.",
+    });
+    return;
+  }
+
+  if (!acknowledgedPeyTermsRead || !accountOwnershipConfirmed) {
+    showToast({
+      variant: "warning",
+      title: "Faltan confirmaciones",
+      description: "Debes completar ambas confirmaciones antes de continuar.",
+    });
+    return;
+  }
+
+  if (!/^\d{18}$/.test(clabe)) {
+    showToast({
+      variant: "warning",
+      title: "CLABE inválida",
+      description: "La CLABE debe contener exactamente 18 dígitos.",
+    });
+    return;
+  }
+
+  if (!alias.trim() || !name.trim()) {
+    showToast({
+      variant: "warning",
+      title: "Información incompleta",
+      description: "Completa el alias y el titular de la cuenta.",
+    });
+    return;
+  }
+
+  setSaving(true);
+
+  try {
+    const response = await registerPeyAccount(activeBusiness.businessId, {
+      alias: alias.trim(),
+      name: name.trim(),
+      clabe,
+      entity,
+      acknowledgedPeyTermsRead,
+      accountOwnershipConfirmed,
+      ...(taxId.trim() ? { taxId: taxId.trim().toUpperCase() } : {}),
+    });
+
+    setAccount(response.data);
+
+    setClabe("");
+    setTaxId("");
+    setAcceptedPeyTerms(false);
+    setAccountOwnershipConfirmed(false);
+
+    showToast({
+      variant: "success",
+      title: "Solicitud enviada a Pey",
+      description:
+        "La cuenta quedó pendiente de validación. Los pagos seguirán deshabilitados hasta que Pey la active.",
+    });
+  } catch (error) {
+    showToast({
+      variant: "danger",
+      title: "No se pudo registrar la cuenta",
+      description:
+        error instanceof Error
+          ? error.message
+          : "Comprueba los datos e inténtalo de nuevo.",
+    });
+  } finally {
+    setSaving(false);
+  }
+};
+
 
   const confirmConsent = async () => {
     if (!activeBusiness || consentSaving) return;

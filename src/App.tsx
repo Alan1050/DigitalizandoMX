@@ -32,6 +32,7 @@ import { CUSTOMER_FIELDS, CRM_FIELDS, PLANNING_FIELDS, RECORD_COLLECTIONS } from
 import InventoryPage from './pages/modules/inventory/InventoryPage';
 import { RequireBusinessSystem } from './components/systems/RequireBusinessSystem';
 import { NotFoundView } from './pages/NotFoundView';
+import BusinessProfilePage from "./pages/settings/BusinessProfilePage";
 
 function ScrollManager() {
   const { pathname, hash } = useLocation();
@@ -66,7 +67,10 @@ function App() {
               {/* Primary Product Experience: Business Discovery Marketplace */}
               <Route path="/" element={<MarketplacePage />} />
               <Route path="/negocio/:id" element={<BusinessDetailPage />} />
-              <Route path="/registrar-negocio" element={<RegisterBusinessPage />} />
+              <Route
+                path="/registrar-negocio"
+                element={<RegisterBusinessPage />}
+              />
               <Route path="/checkout" element={<CheckoutPage />} />
               <Route path="/pedido/:orderId" element={<OrderPaymentPage />} />
               <Route path="/mis-pedidos" element={<CustomerOrdersPage />} />
@@ -81,25 +85,81 @@ function App() {
               <Route path="/reset-password" element={<ResetPasswordPage />} />
               <Route path="/verify-email" element={<VerifyEmailPage />} />
               <Route path="/auth/action" element={<AuthActionHandlerPage />} />
-              <Route path="/app/onboarding" element={<BusinessOnboardingPage />} />
+              <Route
+                path="/app/onboarding"
+                element={<BusinessOnboardingPage />}
+              />
 
               {/* Private Ecosystem Routes (App Shell) */}
               <Route path="/app" element={<AppLayout />}>
                 <Route index element={<DashboardPage />} />
                 <Route path="orders" element={<OrdersPage />} />
                 <Route path="guide" element={<GuidePage />} />
-                <Route path="finance" element={<RequireBusinessSystem system="pos"><FinancePage /></RequireBusinessSystem>} />
-                <Route path="pos" element={<RequireBusinessSystem system="pos"><POSPage /></RequireBusinessSystem>} />
+                <Route
+                  path="finance"
+                  element={
+                    <RequireBusinessSystem system="pos">
+                      <FinancePage />
+                    </RequireBusinessSystem>
+                  }
+                />
+                <Route
+                  path="pos"
+                  element={
+                    <RequireBusinessSystem system="pos">
+                      <POSPage />
+                    </RequireBusinessSystem>
+                  }
+                />
                 <Route path="systems" element={<BusinessSystemsPage />} />
-                <Route path="customers" element={<BusinessRecordsPage system="customerManagement" collectionName={RECORD_COLLECTIONS.customers} title="Clientes" description="Contactos vinculados al negocio, con notas internas." fields={CUSTOMER_FIELDS} />} />
+                <Route
+                  path="customers"
+                  element={
+                    <BusinessRecordsPage
+                      system="customerManagement"
+                      collectionName={RECORD_COLLECTIONS.customers}
+                      title="Clientes"
+                      description="Contactos vinculados al negocio, con notas internas."
+                      fields={CUSTOMER_FIELDS}
+                    />
+                  }
+                />
                 <Route path="inventory" element={<InventoryPage />} />
-                <Route path="crm" element={<BusinessRecordsPage system="crm" collectionName={RECORD_COLLECTIONS.leads} title="CRM · Prospectos" description="Prospectos y oportunidades con seguimiento por negocio." fields={CRM_FIELDS} />} />
-                <Route path="planning" element={<BusinessRecordsPage system="planning" collectionName={RECORD_COLLECTIONS.tasks} title="Planificaciones · Tareas" description="Tareas y fechas de seguimiento del negocio." fields={PLANNING_FIELDS} />} />
+                <Route
+                  path="crm"
+                  element={
+                    <BusinessRecordsPage
+                      system="crm"
+                      collectionName={RECORD_COLLECTIONS.leads}
+                      title="CRM · Prospectos"
+                      description="Prospectos y oportunidades con seguimiento por negocio."
+                      fields={CRM_FIELDS}
+                    />
+                  }
+                />
+                <Route
+                  path="planning"
+                  element={
+                    <BusinessRecordsPage
+                      system="planning"
+                      collectionName={RECORD_COLLECTIONS.tasks}
+                      title="Planificaciones · Tareas"
+                      description="Tareas y fechas de seguimiento del negocio."
+                      fields={PLANNING_FIELDS}
+                    />
+                  }
+                />
                 <Route path="settings" element={<SettingsPage />} />
                 <Route path="payments" element={<PaymentsPage />} />
+                <Route path="business" element={<BusinessProfilePage />} />
                 <Route
                   path="*"
-                  element={<NotFoundView homeTo="/app" homeLabel="Volver al Dashboard" />}
+                  element={
+                    <NotFoundView
+                      homeTo="/app"
+                      homeLabel="Volver al Dashboard"
+                    />
+                  }
                 />
               </Route>
 

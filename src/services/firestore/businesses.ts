@@ -5,13 +5,21 @@ import { COLLECTIONS } from './collections';
 import type { BusinessSystemConfiguration, BusinessSystemId } from '../../types/systems';
 import { buildSystemConfiguration, normalizeEnabledSystems } from '../systems/systemSelection';
 
-export interface BusinessDocument extends Omit<DirectoryBusiness, 'coverImage' | 'galleryImages'> {
-  businessId: string; ownerId: string; status: 'draft' | 'pending_review' | 'published';
-  coverImage?: Record<string, unknown>; galleryImages?: Record<string, unknown>[];
+export interface BusinessDocument extends Omit<
+  DirectoryBusiness,
+  "coverImage" | "galleryImages"
+> {
+  businessId: string;
+  ownerId: string;
+  status: "draft" | "pending_review" | "published";
+  coverImage?: Record<string, unknown>;
+  galleryImages?: Record<string, unknown>[];
   enabledSystems?: BusinessSystemId[];
   systemConfiguration?: BusinessSystemConfiguration;
   systemsConfigurationVersion?: number;
-  createdAt: string; updatedAt: string;
+  createdAt: string;
+  updatedAt: string;
+  publicationEnabled?: boolean;
 }
 
 export function isBusinessConfigured(business: BusinessDocument): boolean {

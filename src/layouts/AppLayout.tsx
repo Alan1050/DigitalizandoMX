@@ -19,7 +19,8 @@ import {
   Settings2,
   WalletCards,
   ClipboardList,
-} from 'lucide-react';
+  Store,
+} from "lucide-react";
 import { cn } from '../utils/cn';
 import { Alert, Badge, BrandLogo, Dropdown, ThemeSelector, useToast } from '../components/ui';
 import { useApp } from '../store/AppContext';
@@ -65,6 +66,7 @@ const AppLayout = () => {
     items.push({ name: 'Pagos Pey', icon: WalletCards, path: '/app/payments' });
     items.push({ name: 'Sistemas de mi negocio', icon: Settings2, path: '/app/systems' });
     items.push({ name: 'Configuración', icon: Settings, path: '/app/settings' });
+    items.push({ name: "Mi negocio", icon: Store, path: "/app/business" });
     return items;
   }, [activeBusiness?.enabledSystems]);
 

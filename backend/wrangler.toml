@@ -1,9 +1,14 @@
+
 name = "digitalizandomx-api"
 main = "src/index.ts"
 compatibility_date = "2026-11-01"
 
 [triggers]
 crons = ["* * * * *"]
+
+# ==========================================
+# DESARROLLO
+# ==========================================
 
 [vars]
 APP_ENV = "development"
@@ -17,28 +22,43 @@ PEY_PLATFORM_MERCHANT_ACCOUNTS_APPROVED = "false"
 binding = "MEDIA_BUCKET"
 bucket_name = "negocios"
 
+# ==========================================
+# STAGING
+# ==========================================
+
 [env.staging]
 name = "digitalizandomx-api-staging"
+
 [env.staging.vars]
 APP_ENV = "staging"
 CORS_ALLOWED_ORIGINS = ""
-FIREBASE_PROJECT_ID = ""
+FIREBASE_PROJECT_ID = "digitalizandomx-202fe"
 R2_PUBLIC_BASE_URL = ""
 PEY_ENABLED = "false"
 PEY_PLATFORM_MERCHANT_ACCOUNTS_APPROVED = "false"
+
 [[env.staging.r2_buckets]]
 binding = "MEDIA_BUCKET"
 bucket_name = "REPLACE_WITH_EXISTING_STAGING_BUCKET_NAME"
 
+# ==========================================
+# PRODUCCIÓN
+# ==========================================
+
 [env.production]
 name = "digitalizandomx-api-production"
+
 [env.production.vars]
 APP_ENV = "production"
-CORS_ALLOWED_ORIGINS = ""
-FIREBASE_PROJECT_ID = ""
-R2_PUBLIC_BASE_URL = ""
+CORS_ALLOWED_ORIGINS = "https://digitalizandomx.online"
+FIREBASE_PROJECT_ID = "digitalizandomx-202fe"
+
+# REEMPLAZAR cuando configuremos la URL pública del bucket
+R2_PUBLIC_BASE_URL = "https://pub-83e1d6c592924e2d89c763e55cc11ba8.r2.dev/"
+
 PEY_ENABLED = "false"
 PEY_PLATFORM_MERCHANT_ACCOUNTS_APPROVED = "false"
+
 [[env.production.r2_buckets]]
 binding = "MEDIA_BUCKET"
-bucket_name = "REPLACE_WITH_EXISTING_PRODUCTION_BUCKET_NAME"
+bucket_name = "digitalizandomx-negocios-production"
