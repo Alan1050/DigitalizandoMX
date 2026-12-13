@@ -23,6 +23,28 @@ dist-ssr
 *.sln
 *.sw?
 
+# Local credentials and runtime secrets (keep *.example templates tracked)
+.env
+.env.*
+!.env.example
+!.env.*.example
+.dev.vars
+.dev.vars.*
+!*.example
+
 .env.*
 .dev.*
 /*.png
+/*.md
+/firebase.*
+/firestore.*
+/firestore.indexes.json
+/FIREBASE_EMULATOR_TESTS.md
+/SECURITY_AUDIT.md
+/DEMO_DEPLOYMENT.md
+/DEMO_SETUP.md
+/DEMO_DATA_SEED.md
+/PEY_LIVE_TESTING.md
+/DEMO_SECURITY.md
+/docs/*
+.firebaserc

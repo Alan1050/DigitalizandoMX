@@ -8,12 +8,14 @@ import { cn } from '../../utils/cn';
 interface BusinessCardProps {
   business: DirectoryBusiness;
   onSaveToast?: (saved: boolean, name: string) => void;
+  onSaveError?: (message: string) => void;
   priority?: boolean;
 }
 
 export function BusinessCard({
   business,
   onSaveToast,
+  onSaveError,
   priority = false,
 }: BusinessCardProps) {
   const { favoriteBusinessIds, toggleFavoriteBusiness } = useApp();
@@ -22,8 +24,9 @@ export function BusinessCard({
   const handleToggleFavorite = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    toggleFavoriteBusiness(business.id);
-    onSaveToast?.(!isFavorite, business.name);
+    void toggleFavoriteBusiness(business.id)
+      .then(() => onSaveToast?.(!isFavorite, business.name))
+      .catch((error: unknown) => onSaveError?.(error instanceof Error ? error.message : 'No se pudo actualizar favoritos.'));
   };
 
   const offerCount = business.products.length + business.services.length;
@@ -90,16 +93,16 @@ export function BusinessCard({
             <span
               className={cn(
                 'inline-flex items-center gap-1.5 text-xs font-medium shrink-0 pt-0.5',
-                business.openNow ? 'text-cyan-text' : 'text-ink-subtle'
+                business.openNow === true ? 'text-cyan-text' : 'text-ink-subtle'
               )}
             >
               <span
                 className={cn(
                   'w-1.5 h-1.5 rounded-full',
-                  business.openNow ? 'bg-cyan-text' : 'bg-ink-subtle'
+                  business.openNow === true ? 'bg-cyan-text' : 'bg-ink-subtle'
                 )}
               />
-              {business.openNow ? 'Abierto' : 'Cerrado'}
+              {business.openNow === true ? 'Abierto' : business.openNow === false ? 'Cerrado' : 'Horario no disponible'}
             </span>
           )}
         </div>

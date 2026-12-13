@@ -16,7 +16,6 @@ import {
 import { Alert, Badge, Button, EmptyState, MediaImage, useToast } from '../ui';
 import { useApp } from '../../store/AppContext';
 import { formatMXN } from '../../utils/format';
-import { PAYMENT_UI_STATE_META } from '../../utils/commerce';
 
 export function CartDrawer() {
   const navigate = useNavigate();
@@ -182,8 +181,8 @@ export function CartDrawer() {
               ) : (
                 <>
                   {cartGroups.length > 1 && (
-                    <Alert variant="info" title="Pedidos separados por establecimiento">
-                      En DigitalizandoMX cada negocio gestiona su propio pedido y cobro mediante enlace de Pey. Puedes completar cada orden de forma independiente sin perder los demás artículos.
+                    <Alert variant="info" title="Pedidos independientes por negocio">
+                      Al confirmar el checkout, el servidor creará un pedido por establecimiento y reservará sus existencias por separado. Los cobros de Pey siguen deshabilitados.
                     </Alert>
                   )}
 
@@ -425,7 +424,7 @@ export function CartDrawer() {
                   </div>
                   <div className="space-y-2">
                     {orders.slice(0, 3).map((ord) => {
-                      const meta = PAYMENT_UI_STATE_META[ord.paymentDetails.uiState];
+                      const paid = ord.paymentStatus === 'paid';
                       return (
                         <Link
                           key={ord.id}
@@ -438,10 +437,10 @@ export function CartDrawer() {
                               {ord.orderNumber} · {ord.businessName}
                             </div>
                             <div className="text-[11px] text-ink-muted tabular-nums">
-                              {formatMXN(ord.total)}
+                              {formatMXN(ord.totalMinor / 100)} · pago {ord.paymentStatus}
                             </div>
                           </div>
-                          <Badge variant={meta.badgeVariant}>{meta.label}</Badge>
+                          <Badge variant={paid ? 'success' : 'warning'}>{ord.orderStatus}</Badge>
                         </Link>
                       );
                     })}

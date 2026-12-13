@@ -1,12 +1,8 @@
 import React from 'react';
-import { Outlet, NavLink, Link, useNavigate } from 'react-router-dom';
+import { Outlet, NavLink, Link, useNavigate, useLocation, Navigate } from 'react-router-dom';
 import {
   LayoutDashboard,
-  Store,
-  BookOpen,
-  PieChart,
   ShoppingBag,
-  Sparkles,
   Settings,
   Bell,
   Search,
@@ -16,22 +12,21 @@ import {
   ChevronDown,
   CheckCheck,
   ExternalLink,
+  ContactRound,
+  Boxes,
+  Target,
+  CalendarRange,
+  Settings2,
+  WalletCards,
   ClipboardList,
 } from 'lucide-react';
 import { cn } from '../utils/cn';
-import { Badge, BrandLogo, Dropdown, ThemeSelector } from '../components/ui';
+import { Alert, Badge, BrandLogo, Dropdown, ThemeSelector, useToast } from '../components/ui';
 import { useApp } from '../store/AppContext';
-
-const MENU_ITEMS = [
-  { name: 'Dashboard', icon: LayoutDashboard, path: '/app' },
-  { name: 'Directorio', icon: Store, path: '/app/directory' },
-  { name: 'Pedidos', icon: ClipboardList, path: '/app/orders' },
-  { name: 'Guía para emprender', icon: BookOpen, path: '/app/guide' },
-  { name: 'Finanzas', icon: PieChart, path: '/app/finance' },
-  { name: 'Punto de venta', icon: ShoppingBag, path: '/app/pos' },
-  { name: 'Asistente IA', icon: Sparkles, path: '/app/ai' },
-  { name: 'Configuración', icon: Settings, path: '/app/settings' },
-];
+import { isBusinessConfigured } from '../services/firestore/businesses';
+import { AssistantBubble } from '../components/assistant/AssistantBubble';
+import { businessHasSystem } from '../services/systems/systemSelection';
+import { PosOfflineScreen } from '../components/pwa/PosPwaControls';
 
 const AppLayout = () => {
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = React.useState(false);
@@ -39,16 +34,39 @@ const AppLayout = () => {
   const [isSearchFocused, setIsSearchFocused] = React.useState(false);
 
   const navigate = useNavigate();
+  const location = useLocation();
+  const { showToast } = useToast();
   const {
     user,
     notifications,
     markAllNotificationsRead,
     toggleNotificationRead,
-    businesses,
+    ownedBusinesses,
+    activeBusiness,
+    setActiveBusiness,
+    businessesLoading,
+    businessesError,
+    authReady,
+    isAuthenticated,
     posProducts,
     guides,
-    logoutDemo,
+    logoutUser,
   } = useApp();
+
+  const MENU_ITEMS = React.useMemo<Array<{ name: string; icon: typeof LayoutDashboard; path: string }>>(() => {
+    const items: Array<{ name: string; icon: typeof LayoutDashboard; path: string }> = [{ name: 'Dashboard', icon: LayoutDashboard, path: '/app' }];
+    const enabled = new Set(activeBusiness?.enabledSystems ?? []);
+    items.push({ name: 'Pedidos', icon: ClipboardList, path: '/app/orders' });
+    if (enabled.has('pos')) items.push({ name: 'Punto de Venta', icon: ShoppingBag, path: '/app/pos' });
+    if (enabled.has('customerManagement')) items.push({ name: 'Clientes', icon: ContactRound, path: '/app/customers' });
+    if (businessHasSystem(activeBusiness?.enabledSystems, 'inventory')) items.push({ name: 'Inventario', icon: Boxes, path: '/app/inventory' });
+    if (enabled.has('crm')) items.push({ name: 'CRM', icon: Target, path: '/app/crm' });
+    if (enabled.has('planning')) items.push({ name: 'Planificaciones', icon: CalendarRange, path: '/app/planning' });
+    items.push({ name: 'Pagos Pey', icon: WalletCards, path: '/app/payments' });
+    items.push({ name: 'Sistemas de mi negocio', icon: Settings2, path: '/app/systems' });
+    items.push({ name: 'Configuración', icon: Settings, path: '/app/settings' });
+    return items;
+  }, [activeBusiness?.enabledSystems]);
 
   const unreadCount = notifications.filter((n) => !n.read).length;
 
@@ -71,15 +89,6 @@ const AppLayout = () => {
         results.push({ label: item.name, category: 'Módulo', path: item.path });
       }
     });
-    businesses.forEach((b) => {
-      if (b.name.toLowerCase().includes(q) || b.city.toLowerCase().includes(q)) {
-        results.push({
-          label: `${b.name} (${b.city})`,
-          category: 'Directorio',
-          path: `/negocio/${b.id}`,
-        });
-      }
-    });
     posProducts.forEach((p) => {
       if (p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q)) {
         results.push({
@@ -100,13 +109,23 @@ const AppLayout = () => {
     });
 
     return results.slice(0, 6);
-  }, [globalQuery, businesses, posProducts, guides]);
+  }, [globalQuery, posProducts, guides, MENU_ITEMS]);
 
   const initials = `${user.firstName.charAt(0)}${user.lastName.charAt(0)}`.toUpperCase();
 
-  const handleLogout = () => {
-    logoutDemo();
-    navigate('/login');
+  // The fallback contains no cached user, business, catalog, or financial data.
+  if (location.pathname === '/app/pos' && typeof navigator !== 'undefined' && !navigator.onLine) return <PosOfflineScreen />;
+
+  if (!authReady || (isAuthenticated && businessesLoading)) return <div className="min-h-screen grid place-items-center bg-canvas text-ink-muted">Cargando tu espacio empresarial…</div>;
+  if (!isAuthenticated) return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+  if (!user.emailVerified) return <Navigate to="/verify-email" replace state={{ email: user.email }} />;
+  if (businessesError) return <div className="min-h-screen bg-canvas p-6 grid place-items-center"><div className="max-w-lg"><Alert variant="danger" title="No se pudo consultar tu negocio">{businessesError}</Alert><button className="mt-4 text-brand" onClick={() => window.location.reload()}>Reintentar</button></div></div>;
+  if (!ownedBusinesses.some(isBusinessConfigured)) return <Navigate to="/app/onboarding" replace />;
+  if (!activeBusiness || !isBusinessConfigured(activeBusiness)) return <Navigate to="/app/onboarding" replace />;
+
+  const handleLogout = async () => {
+    try { await logoutUser(); navigate('/login', { replace: true }); }
+    catch { showToast({ title: 'No se pudo cerrar la sesión', description: 'Comprueba tu conexión e inténtalo de nuevo.', variant: 'danger' }); }
   };
 
   return (
@@ -145,11 +164,9 @@ const AppLayout = () => {
         {/* Business Context Pill */}
         <div className="px-4 pt-4 pb-2">
           <div className="rounded-xl bg-white/5 border border-rail-border px-3 py-2.5">
-            <div className="text-[11px] text-rail-muted">Negocio activo (demo)</div>
-            <div className="text-sm font-semibold text-rail-fg truncate mt-0.5">
-              {user.businessName}
-            </div>
-            <div className="text-[11px] text-rail-muted truncate">{user.city}</div>
+            <div className="text-[11px] text-rail-muted">Negocio activo</div>
+            {ownedBusinesses.filter(isBusinessConfigured).length > 1 ? <select aria-label="Seleccionar negocio activo" value={activeBusiness.businessId} onChange={(event) => setActiveBusiness(event.target.value)} className="mt-1 w-full bg-transparent text-sm font-semibold text-rail-fg outline-none"><option className="text-ink" value={activeBusiness.businessId}>{activeBusiness.name}</option>{ownedBusinesses.filter((business) => isBusinessConfigured(business) && business.businessId !== activeBusiness.businessId).map((business) => <option className="text-ink" key={business.businessId} value={business.businessId}>{business.name}</option>)}</select> : <div className="text-sm font-semibold text-rail-fg truncate mt-0.5">{activeBusiness.name}</div>}
+            <div className="text-[11px] text-rail-muted truncate">{activeBusiness.city}</div>
           </div>
         </div>
 
@@ -308,9 +325,9 @@ const AppLayout = () => {
                           const pathMap = {
                             pos: '/app/pos',
                             finance: '/app/finance',
-                            directory: '/app/directory',
+                            directory: '/',
                             guide: '/app/guide',
-                            ai: '/app/ai',
+                            ai: '/app',
                           };
                           navigate(pathMap[notif.module]);
                           close();
@@ -419,6 +436,7 @@ const AppLayout = () => {
           </div>
         </main>
       </div>
+      <AssistantBubble businessName={activeBusiness.name} />
     </div>
   );
 };

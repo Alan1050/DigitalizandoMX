@@ -221,6 +221,7 @@ const FinancePage = () => {
 
   return (
     <div className="space-y-6">
+      <Alert variant="warning" title="Este registro todavía no es persistente">Los movimientos se conservan solo durante la sesión actual y no son un libro contable ni información sincronizada con Firestore.</Alert>
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <div className="flex flex-wrap items-center gap-2">

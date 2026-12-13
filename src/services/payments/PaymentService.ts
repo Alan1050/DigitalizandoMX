@@ -47,6 +47,9 @@ export class PaymentService {
   }
 
   async initiatePayment(params: InitiatePaymentParams): Promise<PaymentIntentSnapshot> {
+    if (!this.provider.isConfigured()) {
+      throw new Error('El pago por enlace de Pey no está habilitado para compras en línea. No se creó un pedido ni se registró un pago.');
+    }
     const existing =
       this.repository.findByOrderId(params.referenceId) ??
       this.repository.findByIdempotencyKey(params.idempotencyKey);
@@ -109,32 +112,8 @@ export class PaymentService {
       };
 
       return this.repository.save(record);
-    } catch {
-      const errorRecord: PaymentRecord = {
-        id: `PAY-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
-        orderId: params.referenceId,
-        context: params.context,
-        amount: params.amount,
-        currency: 'MXN',
-        idempotencyKey: params.idempotencyKey,
-        provider: this.provider.providerKey,
-        flow,
-        integrationConfigured: false,
-        status: 'pending',
-        uiState: 'provider_error',
-        statusMessage: 'Error de comunicación al preparar el cobro con Pey.',
-        createdAt: now,
-        updatedAt: now,
-        statusHistory: [
-          {
-            timestamp: now,
-            status: 'pending',
-            uiState: 'provider_error',
-            reason: 'Error de comunicación al preparar el cobro con Pey.',
-          },
-        ],
-      };
-      return this.repository.save(errorRecord);
+    } catch (error) {
+      throw error instanceof Error ? error : new Error('No fue posible preparar el pago en Pey.');
     }
   }
 

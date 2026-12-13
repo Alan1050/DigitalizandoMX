@@ -1,17 +1,16 @@
 import React from 'react';
+import QRCode from 'qrcode';
 import {
   Search,
   Plus,
   Minus,
   Trash2,
-  QrCode,
   Banknote,
   ShoppingBag,
   Package,
   History,
-  RefreshCw,
-  XCircle,
   AlertTriangle,
+  Printer,
 } from 'lucide-react';
 import {
   Alert,
@@ -32,19 +31,17 @@ import {
   useToast,
 } from '../../../components/ui';
 import { useApp } from '../../../store/AppContext';
-import { defaultPaymentService } from '../../../services/payments/PaymentService';
+import { COLLECTIONS } from '../../../services/firestore/collections';
+import { adjustInventoryStock, createInventoryProduct, listBusinessRecords } from '../../../services/firestore/businessSystems';
+import { createPosSale, getPosSale, listPosSales, reversePosSale, submitPosRefundEvidence, type PosPaymentMethod, type PosSale } from '../../../services/pos/POSService';
 import type {
   POSCartItem,
-  POSPaymentChannel,
   POSProduct,
-  PaymentIntentSnapshot,
 } from '../../../types';
-import {
-  PAYMENT_UI_STATE_META,
-  TRANSACTION_STATUS_LABELS,
-  isPaymentCancellable,
-} from '../../../utils/commerce';
 import { formatMXN } from '../../../utils/format';
+import { ProductListPrint } from './ProductListPrint';
+import { createPeyQr, getPeyPayment, getPeyAccount, type PeyPaymentView } from '../../../services/payments/PeyPaymentsService';
+import { PosPwaControls, type PosConnectionStatus } from '../../../components/pwa/PosPwaControls';
 
 const POS_CATEGORIES = [
   'Todos',
@@ -55,19 +52,86 @@ const POS_CATEGORIES = [
 ] as const;
 
 type POSTab = 'pos' | 'inventory' | 'history';
-type CheckoutStep = 'cart' | 'method' | 'pey_qr' | 'manual_counter';
+type CheckoutStep = 'cart' | 'method' | 'manual_counter' | 'pey_qr';
+
+interface ProductRecord {
+  id: string;
+  sku?: string;
+  name?: string;
+  category?: string;
+  unitPrice?: number;
+  price?: number | string;
+  stock?: number;
+  reservedStock?: number;
+  minStock?: number;
+  status?: string;
+  available?: boolean;
+  active?: boolean;
+  image?: string;
+  images?: { publicUrl?: string }[];
+  archived?: boolean;
+}
+
+function mapProduct(record: ProductRecord): POSProduct {
+  const price = Number(record.unitPrice ?? record.price ?? 0);
+  return {
+    id: record.id,
+    sku: record.sku ?? record.id,
+    name: record.name ?? 'Producto sin nombre',
+    category: record.category ?? 'General',
+    price,
+    stock: Math.max(0, Number(record.stock ?? 0) - Number(record.reservedStock ?? 0)),
+    minStock: Number(record.minStock ?? 0),
+    active: record.archived !== true && record.available !== false && record.active !== false && record.status !== 'archived',
+    image: record.image ?? record.images?.[0]?.publicUrl ?? '',
+  };
+}
+
+function PeyQrPreview({ payload }: { payload: string }) {
+  const [src, setSrc] = React.useState('');
+  React.useEffect(() => {
+    let cancelled = false;
+    void QRCode.toDataURL(payload, { errorCorrectionLevel: 'M', margin: 2, width: 280 }).then((url) => { if (!cancelled) setSrc(url); });
+    return () => { cancelled = true; };
+  }, [payload]);
+  return src ? <img src={src} alt="Código QR CoDi de Pey" className="mx-auto w-64 h-64 rounded-xl border border-border bg-white p-2" /> : <div className="mx-auto w-64 h-64 rounded-xl border border-border grid place-items-center text-sm text-ink-muted">Preparando QR…</div>;
+}
+
+function describeFailure(source: string, error: unknown) {
+  const detail = error instanceof Error ? error.message : 'Error de conexión desconocido.';
+  const metadata = typeof error === 'object' && error !== null
+    ? error as { code?: unknown; status?: unknown }
+    : undefined;
+  const code = typeof metadata?.code === 'string' ? ` [${metadata.code}]` : '';
+  const status = typeof metadata?.status === 'number' ? ` HTTP ${metadata.status}` : '';
+  return `${source}${status}${code}: ${detail}`;
+}
 
 const POSPage = () => {
   const {
-    user,
-    posProducts,
-    addPOSProduct,
-    updatePOSProductStock,
-    posHistory,
-    addPOSSaleDraft,
-    updatePOSSaleRecord,
+    activeBusiness,
   } = useApp();
+  const activeBusinessIdRef = React.useRef(activeBusiness?.businessId);
   const { showToast } = useToast();
+
+  const [posProducts, setPosProducts] = React.useState<POSProduct[]>([]);
+  const [posHistory, setPosHistory] = React.useState<PosSale[]>([]);
+  const [isLoading, setIsLoading] = React.useState(true);
+  const [isOnline, setIsOnline] = React.useState(() => navigator.onLine);
+  const [connectionStatus, setConnectionStatus] = React.useState<PosConnectionStatus>(() => navigator.onLine ? 'online' : 'offline');
+  const [loadError, setLoadError] = React.useState('');
+  const [isSaving, setIsSaving] = React.useState(false);
+  const [historyStartDate, setHistoryStartDate] = React.useState('');
+  const [historyEndDate, setHistoryEndDate] = React.useState('');
+  const [detailSale, setDetailSale] = React.useState<(PosSale & { events?: Record<string, unknown>[] }) | null>(null);
+  const [isLoadingDetail, setIsLoadingDetail] = React.useState(false);
+  const [idempotencyKey, setIdempotencyKey] = React.useState('');
+  const [paymentMethod, setPaymentMethod] = React.useState<PosPaymentMethod>('cash');
+  const [paymentReceivedConfirmed, setPaymentReceivedConfirmed] = React.useState(false);
+  const [peyQrAvailability, setPeyQrAvailability] = React.useState<{ businessId: string; enabled: boolean } | null>(null);
+  const [peyPayment, setPeyPayment] = React.useState<PeyPaymentView | null>(null);
+  const [peyQrError, setPeyQrError] = React.useState('');
+  const peyQrEnabled = Boolean(peyQrAvailability && peyQrAvailability.businessId === activeBusiness?.businessId && peyQrAvailability.enabled);
 
   const [activeTab, setActiveTab] = React.useState<POSTab>('pos');
   const [search, setSearch] = React.useState('');
@@ -76,20 +140,117 @@ const POSPage = () => {
   const [discountPct, setDiscountPct] = React.useState<number>(0);
   const [checkoutStep, setCheckoutStep] = React.useState<CheckoutStep>('cart');
   const [currentFolio, setCurrentFolio] = React.useState<string>('');
-  const [activeSaleId, setActiveSaleId] = React.useState<string | null>(null);
-  const [activePayment, setActivePayment] = React.useState<PaymentIntentSnapshot | null>(null);
-  const [isInitiatingQr, setIsInitiatingQr] = React.useState(false);
-  const [isCheckingQr, setIsCheckingQr] = React.useState(false);
   const [isMobileCartOpen, setIsMobileCartOpen] = React.useState(false);
 
   // Add Product Modal state
   const [isProductModalOpen, setIsProductModalOpen] = React.useState(false);
+  const [isProductPrintOpen, setIsProductPrintOpen] = React.useState(false);
+  const [productPrintGeneratedAt, setProductPrintGeneratedAt] = React.useState(() => new Date());
   const [newSku, setNewSku] = React.useState('');
   const [newName, setNewName] = React.useState('');
   const [newCategory, setNewCategory] = React.useState<POSProduct['category']>('Bebidas');
   const [newPrice, setNewPrice] = React.useState('');
-  const [newStock, setNewStock] = React.useState('20');
-  const [newMinStock, setNewMinStock] = React.useState('5');
+  const [newStock, setNewStock] = React.useState('');
+  const [newMinStock, setNewMinStock] = React.useState('');
+
+  React.useLayoutEffect(() => { activeBusinessIdRef.current = activeBusiness?.businessId; }, [activeBusiness?.businessId]);
+
+  React.useEffect(() => {
+    const onOnline = () => { setIsOnline(true); setConnectionStatus('reconnecting'); };
+    const onOffline = () => { setIsOnline(false); setConnectionStatus('offline'); };
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
+  const loadProducts = React.useCallback(async () => {
+    if (!activeBusiness) return [];
+    const products = await listBusinessRecords<ProductRecord>(COLLECTIONS.products, activeBusiness.businessId, 200);
+    return products.filter((product) => product.archived !== true).map(mapProduct);
+  }, [activeBusiness]);
+
+  const loadSales = React.useCallback(async () => {
+    if (!activeBusiness) return [];
+    const response = await listPosSales(activeBusiness.businessId, { startDate: historyStartDate || undefined, endDate: historyEndDate || undefined, limit: 100 });
+    return response.data;
+  }, [activeBusiness, historyStartDate, historyEndDate]);
+
+  const refreshPosData = React.useCallback(async (isCurrent: () => boolean = () => true) => {
+    const [productsResult, salesResult] = await Promise.allSettled([loadProducts(), loadSales()]);
+    if (!isCurrent()) return [];
+    const errors: string[] = [];
+    if (productsResult.status === 'fulfilled') setPosProducts(productsResult.value);
+    else { setPosProducts([]); errors.push(describeFailure('Productos (Firestore Web SDK)', productsResult.reason)); }
+    if (salesResult.status === 'fulfilled') setPosHistory(salesResult.value);
+    else { setPosHistory([]); errors.push(describeFailure('Historial (Worker → Firestore)', salesResult.reason)); }
+    setLoadError(errors.join(' · '));
+    return errors;
+  }, [loadProducts, loadSales]);
+
+  const finishConfirmedPeySale = React.useCallback((payment: PeyPaymentView) => {
+    const businessId = payment.businessId;
+    setCart([]); setDiscountPct(0); setIdempotencyKey(''); setCheckoutStep('cart');
+    showToast({ variant: payment.status === 'overpaid' ? 'warning' : 'success', title: payment.status === 'overpaid' ? 'Pago excedente por conciliar' : 'Pago confirmado por Pey', description: payment.status === 'overpaid' ? 'El pago superó el total esperado. Revisa la transacción en Pagos.' : 'Pey confirmó el pago y el Worker registró la venta.' });
+    setPeyPayment(null);
+    void refreshPosData(() => activeBusinessIdRef.current === businessId);
+  }, [refreshPosData, showToast]);
+
+  React.useEffect(() => {
+    let cancelled = false;
+    const refresh = async () => {
+      setIsLoading(true);
+      setLoadError('');
+      setPosProducts([]);
+      setPosHistory([]);
+      if (!isOnline) {
+        setLoadError('Sin conexión: el catálogo y el historial no se muestran porque podrían estar desactualizados.');
+        setIsLoading(false);
+        return;
+      }
+      if (!activeBusiness) { setConnectionStatus('online'); setIsLoading(false); return; }
+      try {
+        const errors = await refreshPosData(() => !cancelled);
+        if (!cancelled) setConnectionStatus(errors.length ? 'error' : 'online');
+      }
+      finally { if (!cancelled) setIsLoading(false); }
+    };
+    void refresh();
+    return () => { cancelled = true; };
+  }, [activeBusiness, refreshPosData, isOnline]);
+
+  React.useEffect(() => {
+    let cancelled = false;
+    const businessId = activeBusiness?.businessId;
+    if (!businessId) return;
+    void getPeyAccount(businessId).then(({ data }) => {
+      if (!cancelled) setPeyQrAvailability({ businessId, enabled: data.codiStatus === 'ACTIVE' && data.enabledMethods.codiQr });
+    }).catch(() => { if (!cancelled) setPeyQrAvailability({ businessId, enabled: false }); });
+    return () => { cancelled = true; };
+  }, [activeBusiness?.businessId]);
+
+  React.useEffect(() => {
+    const businessId = activeBusiness?.businessId;
+    const paymentId = peyPayment?.paymentId;
+    const paymentStatus = peyPayment?.status;
+    if (!businessId || !paymentId || !paymentStatus || !['pending', 'processing', 'partially_paid'].includes(paymentStatus)) return;
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const response = await getPeyPayment(businessId, paymentId);
+        if (!cancelled) {
+          setPeyPayment(response.data);
+          if (['paid', 'overpaid'].includes(response.data.status) && response.data.saleId) {
+            finishConfirmedPeySale(response.data);
+          }
+        }
+      } catch { /* A missed status read does not change or imply the payment state. */ }
+    };
+    const timer = window.setInterval(() => { void poll(); }, 5000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [activeBusiness?.businessId, peyPayment?.paymentId, peyPayment?.status, finishConfirmedPeySale]);
 
   const filteredProducts = React.useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -161,180 +322,175 @@ const POSPage = () => {
   const ivaAmount = Number((total - subtotalNeto).toFixed(2));
   const totalItems = verifiedCart.reduce((sum, item) => sum + item.qty, 0);
 
+  const operational = isOnline && connectionStatus === 'online';
+
+  const retryConnection = async () => {
+    setConnectionStatus('reconnecting');
+    setIsLoading(true);
+    const errors = await refreshPosData();
+    setConnectionStatus(errors.length ? 'error' : 'online');
+    setIsLoading(false);
+  };
+
   const startCheckout = () => {
-    const nextNum = 101 + posHistory.length;
-    setCurrentFolio(`POS-${nextNum}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`);
-    setActivePayment(null);
-    setActiveSaleId(null);
+    if (!operational) {
+      showToast({ variant: 'warning', title: 'Sin conexión', description: 'Conéctate para validar existencias y completar una venta.' });
+      return;
+    }
+    setCurrentFolio('Se asignará al guardar');
+    setIdempotencyKey(crypto.randomUUID());
     setCheckoutStep('method');
   };
 
-  const handleInitiatePeyQr = async () => {
-    if (cart.length === 0 || isInitiatingQr) return;
-    setIsInitiatingQr(true);
+  const saveManualCounterRecord = async () => {
+    if (!operational || !activeBusiness || !idempotencyKey || cart.length === 0 || isSaving || !paymentReceivedConfirmed) return;
+    const businessId = activeBusiness.businessId;
+    setIsSaving(true);
+    let savedSale: PosSale;
+    let wasDuplicate: boolean;
     try {
-      const saleId = `POS-SALE-${Date.now()}`;
-      const idempotencyKey = `POS-IDEMP-${currentFolio}-${Date.now()}`;
-
-      // POS context automatically resolves to QR de Pey ('pey_qr')
-      const payment = await defaultPaymentService.initiatePayment({
-        context: 'pos_in_person',
-        referenceId: saleId,
-        referenceNumber: currentFolio,
-        businessId: user.businessName || 'pos-local',
-        businessName: user.businessName || 'Negocio local',
-        amount: total,
-        idempotencyKey,
+      const response = await createPosSale(activeBusiness.businessId, idempotencyKey, {
+        items: cart.map((item) => ({ productId: item.id, quantity: item.qty })),
+        discountPercent: discountPct,
+        paymentMethod,
       });
-
-      const uiMeta = PAYMENT_UI_STATE_META[payment.uiState];
-
-      addPOSSaleDraft({
-        id: saleId,
-        folio: currentFolio,
-        createdAt: new Date().toLocaleString('es-MX'),
-        itemsCount: totalItems,
-        subtotal: subtotalNeto,
-        discount: discountAmount,
-        iva: ivaAmount,
-        total,
-        channel: 'pey_qr',
-        paymentFlow: payment.flow,
-        paymentStatus: payment.status,
-        paymentReference: payment.externalReference,
-        statusLabel: uiMeta.label,
-      });
-
-      setActiveSaleId(saleId);
-      setActivePayment(payment);
-      setCheckoutStep('pey_qr');
-    } finally {
-      setIsInitiatingQr(false);
+      savedSale = response.data;
+      wasDuplicate = Boolean(response.duplicate);
+    } catch (error) {
+      showToast({ variant: 'danger', title: 'No se pudo guardar la venta', description: error instanceof Error ? error.message : 'Comprueba tu conexión e inténtalo de nuevo.' });
+      setIsSaving(false);
+      return;
     }
-  };
-
-  const handleCheckQrStatus = async () => {
-    if (!activeSaleId || !activePayment || isCheckingQr) return;
-    setIsCheckingQr(true);
-    try {
-      const updated = await defaultPaymentService.refreshPaymentStatus({
-        referenceId: activeSaleId,
-        flow: 'pey_qr',
-        externalReference: activePayment.externalReference,
-        fallbackSnapshot: activePayment,
-      });
-      setActivePayment(updated);
-      const uiMeta = PAYMENT_UI_STATE_META[updated.uiState];
-      updatePOSSaleRecord(activeSaleId, {
-        paymentStatus: updated.status,
-        paymentReference: updated.externalReference,
-        statusLabel: uiMeta.label,
-      });
-      showToast({
-        variant: updated.integrationConfigured ? 'info' : 'warning',
-        title: uiMeta.label,
-        description: updated.statusMessage,
-      });
-    } finally {
-      setIsCheckingQr(false);
-    }
-  };
-
-  const handleCancelQrCharge = async () => {
-    if (!activeSaleId || !activePayment) return;
-    try {
-      const updated = await defaultPaymentService.cancelPayment({
-        referenceId: activeSaleId,
-        flow: 'pey_qr',
-        currentStatus: activePayment.status,
-        externalReference: activePayment.externalReference,
-        fallbackSnapshot: activePayment,
-      });
-      setActivePayment(updated);
-      updatePOSSaleRecord(activeSaleId, {
-        paymentStatus: 'cancelled',
-        statusLabel: 'Pago cancelado',
-      });
-      showToast({
-        variant: 'info',
-        title: 'Cobro QR cancelado',
-        description: `La solicitud ${currentFolio} fue cancelada sin cobro.`,
-      });
-    } catch (err) {
-      showToast({
-        variant: 'danger',
-        title: 'No se pudo cancelar',
-        description: err instanceof Error ? err.message : 'Operación no permitida.',
-      });
-    }
-  };
-
-  const saveManualCounterRecord = () => {
-    const saleId = `POS-SALE-${Date.now()}`;
-    const channel: POSPaymentChannel = 'manual_counter';
-    addPOSSaleDraft({
-      id: saleId,
-      folio: currentFolio,
-      createdAt: new Date().toLocaleString('es-MX'),
-      itemsCount: totalItems,
-      subtotal: subtotalNeto,
-      discount: discountAmount,
-      iva: ivaAmount,
-      total,
-      channel,
-      paymentStatus: 'pending',
-      statusLabel: 'Registro de mostrador pendiente de conciliación',
-    });
+    setCurrentFolio(savedSale.folio);
     setCart([]);
     setDiscountPct(0);
+    setIdempotencyKey('');
+    setPaymentReceivedConfirmed(false);
     setCheckoutStep('cart');
     setIsMobileCartOpen(false);
-    showToast({
-      variant: 'info',
-      title: 'Registro guardado en sesión',
-      description: `${currentFolio} quedó anotado en el historial local de mostrador.`,
-    });
+    showToast({ variant: wasDuplicate ? 'info' : 'success', title: wasDuplicate ? 'Venta ya registrada' : 'Venta guardada', description: `Folio ${savedSale.folio} · ${formatMXN(savedSale.total)}.` });
+    try {
+      const errors = await refreshPosData(() => activeBusinessIdRef.current === businessId);
+      if (errors.length) showToast({ variant: 'warning', title: 'Venta guardada; hubo errores al actualizar', description: errors.join(' · ') });
+    } finally {
+      setIsSaving(false);
+    }
   };
 
-  const resetPosOrder = () => {
-    setCart([]);
-    setDiscountPct(0);
-    setActivePayment(null);
-    setActiveSaleId(null);
-    setCheckoutStep('cart');
-    setIsMobileCartOpen(false);
+  const createQrCharge = async () => {
+    if (!operational || !activeBusiness || !idempotencyKey || !cart.length || isSaving || !peyQrEnabled) return;
+    setIsSaving(true);
+    setPeyQrError('');
+    try {
+      const response = await createPeyQr(activeBusiness.businessId, idempotencyKey, {
+        items: cart.map((item) => ({ productId: item.id, quantity: item.qty })),
+        discountPercent: discountPct,
+      });
+      setPeyPayment(response.data);
+      if (['paid', 'overpaid'].includes(response.data.status) && response.data.saleId) finishConfirmedPeySale(response.data);
+      else setCheckoutStep('pey_qr');
+    } catch (error) {
+      setPeyQrError(error instanceof Error ? error.message : 'Pey no pudo preparar el cobro.');
+      if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'PEY_QR_CREATE_FAILED') setIdempotencyKey(crypto.randomUUID());
+    } finally { setIsSaving(false); }
   };
 
-  const handleCreateProduct = (e: React.FormEvent) => {
+  const handleStockAdjustment = async (product: POSProduct, quantityDelta: number) => {
+    if (!operational || !activeBusiness) return;
+    const businessId = activeBusiness.businessId;
+    try {
+      await adjustInventoryStock({ businessId: activeBusiness.businessId, productId: product.id, quantityDelta, reason: quantityDelta > 0 ? 'Ajuste manual desde el POS' : 'Salida manual desde el POS' });
+      const errors = await refreshPosData(() => activeBusinessIdRef.current === businessId);
+      if (errors.length) showToast({ variant: 'warning', title: 'Ajuste guardado; hubo errores al actualizar', description: errors.join(' · ') });
+    } catch (error) {
+      showToast({ variant: 'danger', title: 'No se pudo ajustar el inventario', description: error instanceof Error ? error.message : 'Comprueba la conexión e inténtalo de nuevo.' });
+    }
+  };
+
+  const handleReverseSale = async (sale: PosSale, action: 'cancel' | 'refund') => {
+    if (!operational || !activeBusiness) return;
+    const businessId = activeBusiness.businessId;
+    if (action === 'cancel' && !window.confirm('Esto registrará una reversa comercial y repondrá el inventario. El cobro original permanecerá como pagado y no se hará una devolución de dinero. ¿Continuar?')) return;
+    const reason = window.prompt(action === 'cancel' ? 'Motivo de cancelación comercial (mínimo 5 caracteres):' : 'Motivo de devolución comercial (mínimo 5 caracteres):');
+    if (!reason) return;
+    const answer = action === 'refund' ? window.prompt('Medio previsto para solicitar la devolución: cash o external_terminal') : null;
+    const refundMethod: PosPaymentMethod | undefined = answer === 'cash' || answer === 'external_terminal' ? answer : undefined;
+    if (action === 'refund' && !refundMethod) {
+      showToast({ variant: 'warning', title: 'Método de devolución inválido', description: 'Usa cash o external_terminal.' });
+      return;
+    }
+    if (action === 'refund' && !window.confirm('Se registrará una solicitud de devolución y se repondrá el inventario. Esto no confirma que el dinero haya sido devuelto. ¿Continuar?')) return;
+    try {
+      await reversePosSale(activeBusiness.businessId, sale.saleId, action, reason, refundMethod);
+      const errors = await refreshPosData(() => activeBusinessIdRef.current === businessId);
+      if (errors.length) showToast({ variant: 'warning', title: 'Operación guardada; hubo errores al actualizar', description: errors.join(' · ') });
+      showToast({ variant: 'success', title: action === 'cancel' ? 'Reversa comercial registrada' : 'Solicitud de devolución registrada', description: 'La venta y el pago originales permanecen en el historial; el inventario fue actualizado.' });
+    } catch (error) {
+      showToast({ variant: 'danger', title: 'No se pudo completar la operación', description: error instanceof Error ? error.message : 'Comprueba la conexión.' });
+    }
+  };
+
+  const handleRefundEvidence = async (sale: PosSale) => {
+    if (!operational || !activeBusiness) return;
+    const externalReference = window.prompt('Referencia externa de la devolución realizada:')?.trim();
+    if (!externalReference) return;
+    const amount = Number(window.prompt(`Importe devuelto (MXN). Esperado: ${formatMXN((sale.refundAmountMinor ?? Math.round(sale.total * 100)) / 100)}`));
+    if (!Number.isFinite(amount) || amount <= 0) return;
+    try {
+      await submitPosRefundEvidence(activeBusiness.businessId, sale.saleId, amount, externalReference);
+      await refreshPosData(() => activeBusinessIdRef.current === activeBusiness.businessId);
+      showToast({ variant: 'success', title: 'Evidencia registrada', description: 'Quedó pendiente de verificación; el sistema no confirma el reembolso bancario.' });
+    } catch (error) {
+      showToast({ variant: 'danger', title: 'No se pudo registrar la evidencia', description: error instanceof Error ? error.message : 'Comprueba la conexión.' });
+    }
+  };
+
+  const handleViewSale = async (sale: PosSale) => {
+    if (!operational || !activeBusiness) return;
+    setIsLoadingDetail(true);
+    try {
+      const result = await getPosSale(activeBusiness.businessId, sale.saleId);
+      if (activeBusinessIdRef.current === sale.businessId) setDetailSale(result.data);
+    } catch (error) {
+      showToast({ variant: 'danger', title: 'No se pudo cargar el detalle', description: error instanceof Error ? error.message : 'Comprueba la conexión.' });
+    } finally { setIsLoadingDetail(false); }
+  };
+
+  const handleCreateProduct = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!operational || !activeBusiness) return;
+    const businessId = activeBusiness.businessId;
     const price = Number(newPrice);
     const stock = Number(newStock);
     const minStock = Number(newMinStock);
-    if (!newName.trim() || Number.isNaN(price) || price <= 0) {
+    if (!newName.trim() || !Number.isFinite(price) || price <= 0 || !Number.isInteger(stock) || stock < 0 || !Number.isInteger(minStock) || minStock < 0) {
       showToast({
         variant: 'danger',
         title: 'Datos inválidos',
-        description: 'Ingresa un nombre y un precio mayor a cero.',
+        description: 'Ingresa un nombre, precio válido y existencias enteras no negativas.',
       });
       return;
     }
 
-    addPOSProduct({
-      id: `prod-${Date.now()}`,
-      sku: newSku.trim() || `SKU-${Math.floor(100 + Math.random() * 900)}`,
-      name: newName.trim(),
-      category: newCategory,
-      price,
-      stock: Number.isNaN(stock) ? 0 : stock,
-      minStock: Number.isNaN(minStock) ? 5 : minStock,
-      active: true,
-      image: '',
-    });
+    try {
+      const productId = await createInventoryProduct(activeBusiness.businessId, {
+        sku: newSku.trim(), name: newName.trim(), category: newCategory,
+        unitPrice: price, minStock, available: true,
+      });
+      if (stock > 0) await adjustInventoryStock({ businessId: activeBusiness.businessId, productId, quantityDelta: stock, reason: 'Existencia inicial al registrar el producto en el POS' });
+      const errors = await refreshPosData(() => activeBusinessIdRef.current === businessId);
+      if (errors.length) showToast({ variant: 'warning', title: 'Producto guardado; hubo errores al actualizar', description: errors.join(' · ') });
+    } catch (error) {
+      showToast({ variant: 'danger', title: 'No se pudo guardar el producto', description: error instanceof Error ? error.message : 'Comprueba tu conexión.' });
+      return;
+    }
 
     setIsProductModalOpen(false);
     setNewSku('');
     setNewName('');
     setNewPrice('');
+    setNewStock('');
+    setNewMinStock('');
     showToast({
       variant: 'success',
       title: 'Producto agregado al catálogo POS',
@@ -429,31 +585,15 @@ const POSPage = () => {
 
         {checkoutStep === 'method' && (
           <div className="space-y-3">
-            <Alert variant="info">
-              Los cobros electrónicos presenciales desde el POS utilizan automáticamente el flujo QR de Pey.
-            </Alert>
+            {peyQrEnabled ? <button type="button" disabled={!operational || isSaving} onClick={() => void createQrCharge()} className="w-full p-4 rounded-xl border border-brand/40 bg-brand/5 hover:bg-brand/10 text-left flex items-start gap-3 transition-colors disabled:opacity-60 cursor-pointer">
+              <div className="w-10 h-10 rounded-lg bg-brand text-white flex items-center justify-center shrink-0"><Banknote className="w-5 h-5" /></div>
+              <div><div className="text-sm font-bold text-ink">Cobrar con QR CoDi de Pey</div><div className="text-xs text-ink-muted mt-0.5">El Worker validará catálogo e inventario y esperará confirmación firmada de Pey.</div></div>
+            </button> : <Alert variant="info" title="QR de Pey no habilitado">Para cobrar por CoDi, la cuenta del negocio debe estar aprobada por Pey y CoDi activado en Configuración de pagos.</Alert>}
+            {peyQrError && <Alert variant="danger" title="No se pudo crear el cobro">{peyQrError}</Alert>}
 
             <button
               type="button"
-              disabled={isInitiatingQr}
-              onClick={handleInitiatePeyQr}
-              className="w-full p-4 rounded-xl border border-brand/40 bg-brand-soft/40 hover:border-brand text-left flex items-start gap-3 transition-colors cursor-pointer disabled:opacity-60"
-            >
-              <div className="w-10 h-10 rounded-lg bg-brand-solid text-brand-fg flex items-center justify-center shrink-0">
-                <QrCode className="w-5 h-5" />
-              </div>
-              <div>
-                <div className="text-sm font-bold text-ink">
-                  {isInitiatingQr ? 'Preparando QR de Pey...' : 'Cobrar con QR de Pey'}
-                </div>
-                <div className="text-xs text-ink-muted mt-0.5">
-                  Cobro presencial sin comisiones por enlace: muestra el código QR oficial de Pey al cliente en mostrador.
-                </div>
-              </div>
-            </button>
-
-            <button
-              type="button"
+              disabled={!operational}
               onClick={() => setCheckoutStep('manual_counter')}
               className="w-full p-4 rounded-xl border border-border bg-canvas hover:border-brand text-left flex items-start gap-3 transition-colors cursor-pointer"
             >
@@ -462,113 +602,37 @@ const POSPage = () => {
               </div>
               <div>
                 <div className="text-sm font-bold text-ink">
-                  Registro manual de mostrador
+                  Registrar cobro recibido
                 </div>
                 <div className="text-xs text-ink-muted mt-0.5">
-                  Anota el resumen para cobro en efectivo o terminal bancaria externa.
+                  Elige efectivo o una terminal bancaria externa que ya haya confirmado el cobro.
                 </div>
               </div>
             </button>
           </div>
         )}
 
-        {checkoutStep === 'pey_qr' && activePayment && (
+        {checkoutStep === 'pey_qr' && peyPayment && (
           <div className="space-y-4 text-center">
-            {(() => {
-              const uiMeta = PAYMENT_UI_STATE_META[activePayment.uiState];
-              const canCancel = isPaymentCancellable(activePayment.status);
-              return (
-                <>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-ink">
-                      Estado ({TRANSACTION_STATUS_LABELS[activePayment.status]})
-                    </span>
-                    <Badge variant={uiMeta.badgeVariant}>{uiMeta.label}</Badge>
-                  </div>
-
-                  <div>
-                    <p className="text-xs text-ink-muted">Importe presencial en mostrador</p>
-                    <p className="font-display text-2xl font-bold text-ink tabular-nums mt-0.5">
-                      {formatMXN(total)}
-                    </p>
-                  </div>
-
-                  {activePayment.integrationConfigured &&
-                  (activePayment.qrImageUrl || activePayment.qrPayload) ? (
-                    <div className="p-4 rounded-xl border border-border bg-white">
-                      {activePayment.qrImageUrl && (
-                        <img
-                          src={activePayment.qrImageUrl}
-                          alt={`QR de Pey folio ${currentFolio}`}
-                          className="w-44 h-44 mx-auto"
-                        />
-                      )}
-                    </div>
-                  ) : (
-                    <div className="rounded-xl border border-dashed border-border-strong bg-surface-subtle/50 p-5 space-y-2.5">
-                      <div className="w-12 h-12 rounded-xl bg-brand-soft text-brand mx-auto flex items-center justify-center">
-                        <QrCode className="w-6 h-6" />
-                      </div>
-                      <div className="text-xs font-bold text-ink">
-                        El cobro presencial mediante QR de Pey está pendiente de habilitación
-                      </div>
-                      <p className="text-[11px] text-ink-muted leading-relaxed">
-                        Espacio reservado para el código QR oficial devuelto por Pey cuando se conecte la API en el backend. Esta venta no se marcará como pagada hasta recibir confirmación oficial.
-                      </p>
-                    </div>
-                  )}
-
-                  <div className="rounded-lg bg-canvas border border-border p-3 text-left text-xs space-y-1">
-                    <div className="flex justify-between">
-                      <span className="text-ink-muted">Comercio:</span>
-                      <span className="font-semibold text-ink">
-                        {user.businessName || 'Negocio local'}
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-ink-muted">Folio:</span>
-                      <span className="font-mono text-ink">{currentFolio}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-ink-muted">Ref. externa Pey:</span>
-                      <span className="font-mono text-ink">
-                        {activePayment.externalReference ?? 'Pendiente'}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 gap-2">
-                    <Button
-                      variant="outline"
-                      isLoading={isCheckingQr}
-                      leftIcon={<RefreshCw className="w-3.5 h-3.5" />}
-                      onClick={handleCheckQrStatus}
-                    >
-                      Verificar estado con Pey
-                    </Button>
-                    {canCancel && (
-                      <Button
-                        variant="ghost"
-                        leftIcon={<XCircle className="w-3.5 h-3.5 text-danger" />}
-                        onClick={handleCancelQrCharge}
-                        className="text-danger hover:bg-danger-soft"
-                      >
-                        Cancelar solicitud QR
-                      </Button>
-                    )}
-                    <Button variant="secondary" onClick={resetPosOrder}>
-                      Limpiar mostrador para nueva orden
-                    </Button>
-                  </div>
-                </>
-              );
-            })()}
+            <Badge variant={peyPayment.status === 'paid' ? 'success' : peyPayment.status === 'overpaid' ? 'warning' : 'neutral'}>{peyPayment.status === 'paid' ? 'Pago confirmado' : peyPayment.status === 'overpaid' ? 'Pago excedente por conciliar' : peyPayment.status === 'partially_paid' ? 'Pago parcial recibido' : peyPayment.status === 'expired' ? 'Solicitud expirada' : 'Esperando pago de CoDi'}</Badge>
+            {peyPayment.qrPayload ? <PeyQrPreview key={peyPayment.paymentId} payload={peyPayment.qrPayload} /> : <div className="mx-auto w-64 h-64 rounded-xl border border-border grid place-items-center text-sm text-ink-muted">{peyQrError || 'El Worker no devolvió un QR consultable.'}</div>}
+            <div className="text-2xl font-bold text-ink tabular-nums">{formatMXN(peyPayment.expectedAmountMinor / 100)}</div>
+            <div className="text-xs text-ink-muted">Referencia: <span className="font-mono">{peyPayment.providerReference || peyPayment.paymentId}</span></div>
+            {peyPayment.expiresAt && <div className="text-xs text-ink-muted">Vence: {new Date(peyPayment.expiresAt).toLocaleTimeString('es-MX')}</div>}
+            {peyPayment.fulfillmentStatus === 'inventory_conflict' && <Alert variant="danger" title="Pago recibido; venta requiere conciliación">Pey confirmó los fondos, pero el inventario cambió antes de completar la venta. No vuelvas a cobrar este pedido. Revisa Pagos y resuelve el surtido con el cliente.</Alert>}
+            {peyPayment.status === 'partially_paid' && <Alert variant="warning" title="Pago parcial recibido">Se recibieron {formatMXN(peyPayment.receivedAmountMinor / 100)} de {formatMXN(peyPayment.expectedAmountMinor / 100)}. El POS no ha completado la venta.</Alert>}
+            <Alert variant="info" title="Confirmación segura">La pantalla se actualizará cuando el Worker procese la notificación firmada de Pey. No marques la venta como pagada manualmente.</Alert>
+            <div className="flex flex-col gap-2"><Button variant="outline" disabled={['paid', 'overpaid'].includes(peyPayment.status)} onClick={() => setCheckoutStep('method')}>Volver a métodos de cobro</Button>{!['paid', 'overpaid'].includes(peyPayment.status) && <Button variant="outline" onClick={() => { setPeyPayment(null); setPeyQrError(''); setCheckoutStep('cart'); setIdempotencyKey(''); }}>Cerrar cobro</Button>}</div>
           </div>
         )}
 
         {checkoutStep === 'manual_counter' && (
           <div className="space-y-4">
-            <Badge variant="neutral">Registro manual de mostrador</Badge>
+            <Badge variant="neutral">Confirmación de cobro recibido</Badge>
+            <Select label="Método de pago" value={paymentMethod} onChange={(event) => { setPaymentMethod(event.target.value as PosPaymentMethod); setPaymentReceivedConfirmed(false); if (idempotencyKey) setIdempotencyKey(crypto.randomUUID()); }}>
+              <option value="cash">Efectivo</option>
+              <option value="external_terminal">Terminal bancaria externa</option>
+            </Select>
             <div className="rounded-xl bg-canvas border border-border p-4 space-y-2 text-xs">
               <div className="font-semibold text-ink mb-2">Detalle de orden {currentFolio}</div>
               {verifiedCart.map((item) => (
@@ -582,9 +646,13 @@ const POSPage = () => {
                 </div>
               ))}
             </div>
+            <label className="flex items-start gap-2 text-xs text-ink-muted">
+            <input type="checkbox" disabled={!operational} checked={paymentReceivedConfirmed} onChange={(event) => setPaymentReceivedConfirmed(event.target.checked)} className="mt-0.5 accent-brand" />
+              Confirmo que ya recibí el importe indicado por el método seleccionado.
+            </label>
             <div className="flex flex-col gap-2">
-              <Button variant="brand" onClick={saveManualCounterRecord}>
-                Guardar registro en historial local
+              <Button variant="brand" isLoading={isSaving} disabled={!operational || !paymentReceivedConfirmed} onClick={saveManualCounterRecord}>
+                Confirmar cobro y registrar venta
               </Button>
               <Button variant="outline" onClick={() => setCheckoutStep('method')}>
                 Regresar
@@ -644,10 +712,10 @@ const POSPage = () => {
             variant="brand"
             size="lg"
             className="w-full"
-            disabled={verifiedCart.length === 0}
+            disabled={!operational || verifiedCart.length === 0 || isLoading || Boolean(loadError)}
             onClick={startCheckout}
           >
-            Cobrar con QR de Pey ({formatMXN(total)})
+            Continuar al cobro ({formatMXN(total)})
           </Button>
         ) : (
           checkoutStep === 'method' && (
@@ -673,11 +741,18 @@ const POSPage = () => {
             <h1 className="font-display text-2xl sm:text-3xl font-bold text-ink">
               Sistema Punto de Venta (POS)
             </h1>
-            <Badge variant="neutral">Cobro QR con Pey</Badge>
+            <Badge variant={loadError ? 'danger' : 'warning'}>{loadError ? 'Error de conexión' : 'Backend probado; interfaz pendiente'}</Badge>
           </div>
           <p className="text-sm text-ink-muted mt-1">
-            Mostrador táctil, control de existencias y cobros presenciales preparados para QR de Pey.
+            Operaciones vinculadas a {activeBusiness?.name ?? 'el negocio activo'}.
           </p>
+        </div>
+
+        <PosPwaControls compact status={connectionStatus} />
+
+        <div className="space-y-2">
+          <Alert variant="warning" title="Backend POS validado; recarga visual pendiente">Se comprobaron en Firebase real las lecturas autenticadas, venta transaccional, inventario, idempotencia, rechazo por existencias y aislamiento entre propietarios. Una nueva solicitud al historial recuperó la venta persistida. Falta comprobar el recorrido tras recargar la interfaz en un navegador; el sandbox ya fue limpiado.</Alert>
+          <Alert variant="info" title="Cobros QR de Pey aún no habilitados">Registra únicamente cobros ya recibidos en efectivo o confirmados por una terminal externa. No se generan cobros electrónicos aquí.</Alert>
         </div>
 
         <Tabs
@@ -701,6 +776,11 @@ const POSPage = () => {
         />
       </div>
 
+      {!isOnline && <Alert variant="warning" title="POS sin conexión">El catálogo y el historial se ocultaron hasta reconectar. Puedes conservar el borrador del carrito mientras esta pestaña permanezca abierta, pero no se permiten ventas, cobros, cancelaciones ni ajustes de inventario sin conexión.</Alert>}
+
+      {loadError && <Alert variant={isOnline ? 'danger' : 'warning'} title={isOnline ? 'No se pudo cargar toda la información del POS' : 'Datos actuales no disponibles'}>{loadError}{isOnline && <Button variant="outline" size="sm" className="ml-3" onClick={() => { void retryConnection(); }}>Reintentar</Button>}</Alert>}
+      {isLoading && <Alert variant="info">Cargando productos, inventario e historial persistidos…</Alert>}
+
       {/* TAB 1: Mostrador POS */}
       {activeTab === 'pos' && (
         <div className="grid lg:grid-cols-12 gap-5 items-start">
@@ -720,6 +800,7 @@ const POSPage = () => {
                   variant="outline"
                   size="md"
                   leftIcon={<Plus className="w-4 h-4" />}
+                  disabled={!operational}
                   onClick={() => setIsProductModalOpen(true)}
                 >
                   Nuevo producto
@@ -753,6 +834,7 @@ const POSPage = () => {
                     variant="brand"
                     size="sm"
                     leftIcon={<Plus className="w-4 h-4" />}
+                    disabled={!operational}
                     onClick={() => setIsProductModalOpen(true)}
                   >
                     Agregar primer producto
@@ -851,6 +933,15 @@ const POSPage = () => {
               </p>
             </div>
             <Button
+              variant="outline"
+              size="sm"
+              leftIcon={<Printer className="w-4 h-4" />}
+              onClick={() => { setProductPrintGeneratedAt(new Date()); setIsProductPrintOpen(true); }}
+              disabled={!operational || posProducts.length === 0}
+            >
+              Imprimir lista de productos
+            </Button>
+            <Button
               variant="brand"
               size="sm"
               leftIcon={<Plus className="w-4 h-4" />}
@@ -867,7 +958,7 @@ const POSPage = () => {
                 title="Sin productos registrados en inventario"
                 description="Registra tu primer producto para empezar a operar en el POS."
                 action={
-                  <Button variant="brand" size="sm" onClick={() => setIsProductModalOpen(true)}>
+              <Button variant="brand" size="sm" disabled={!operational} onClick={() => setIsProductModalOpen(true)}>
                     Agregar producto
                   </Button>
                 }
@@ -904,7 +995,8 @@ const POSPage = () => {
                         <div className="inline-flex items-center gap-2">
                           <button
                             type="button"
-                            onClick={() => updatePOSProductStock(p.id, p.stock - 1)}
+                            disabled={!operational}
+            onClick={() => handleStockAdjustment(p, -1)}
                             aria-label={`Restar inventario de ${p.name}`}
                             className="w-7 h-7 rounded border border-border hover:bg-surface-subtle flex items-center justify-center cursor-pointer"
                           >
@@ -915,7 +1007,8 @@ const POSPage = () => {
                           </span>
                           <button
                             type="button"
-                            onClick={() => updatePOSProductStock(p.id, p.stock + 1)}
+                            disabled={!operational}
+            onClick={() => handleStockAdjustment(p, 1)}
                             aria-label={`Sumar inventario de ${p.name}`}
                             className="w-7 h-7 rounded border border-border hover:bg-surface-subtle flex items-center justify-center cursor-pointer"
                           >
@@ -950,15 +1043,19 @@ const POSPage = () => {
               Historial de ventas y solicitudes POS
             </h2>
             <p className="text-xs text-ink-muted">
-              Registro de cobros QR con Pey y órdenes presenciales generadas en mostrador.
+              Ventas presenciales persistidas para el negocio activo.
             </p>
+          </div>
+          <div className="px-5 py-3 grid sm:grid-cols-2 gap-3 border-b border-border">
+            <Input label="Desde" type="date" value={historyStartDate} onChange={(event) => setHistoryStartDate(event.target.value)} />
+            <Input label="Hasta" type="date" value={historyEndDate} onChange={(event) => setHistoryEndDate(event.target.value)} />
           </div>
           {posHistory.length === 0 ? (
             <div className="p-8">
               <EmptyState
                 icon={<History className="w-5 h-5" />}
                 title="Aún no hay ventas registradas en el POS"
-                description="Las solicitudes QR de Pey y registros de mostrador aparecerán aquí."
+                description="Las ventas confirmadas de este negocio aparecerán aquí y seguirán disponibles desde otros dispositivos."
               />
             </div>
           ) : (
@@ -968,37 +1065,40 @@ const POSPage = () => {
                   <TableHeaderCell>Folio</TableHeaderCell>
                   <TableHeaderCell>Fecha</TableHeaderCell>
                   <TableHeaderCell>Artículos</TableHeaderCell>
-                  <TableHeaderCell>Estado del cobro</TableHeaderCell>
+                  <TableHeaderCell>Pago / estado</TableHeaderCell>
                   <TableHeaderCell className="text-right">Total</TableHeaderCell>
+                  <TableHeaderCell>Acciones</TableHeaderCell>
                 </TableRow>
               </TableHead>
               <tbody>
                 {posHistory.map((item) => (
-                  <TableRow key={item.id}>
+                  <TableRow key={item.saleId}>
                     <TableCell className="font-mono text-xs font-semibold">
                       {item.folio}
                     </TableCell>
                     <TableCell className="text-xs text-ink-muted">
-                      {item.createdAt}
+                      {new Date(item.createdAt).toLocaleString('es-MX')}
                     </TableCell>
-                    <TableCell className="tabular-nums">{item.itemsCount}</TableCell>
+                    <TableCell className="tabular-nums">{item.items.reduce((sum, line) => sum + line.quantity, 0)}</TableCell>
                     <TableCell>
                       <Badge
                         variant={
-                          item.paymentStatus === 'paid'
+                          item.status === 'completed'
                             ? 'success'
-                            : item.paymentStatus === 'cancelled' ||
-                              item.paymentStatus === 'failed'
+                            : item.status === 'cancelled' || item.status === 'refunded'
                             ? 'danger'
                             : 'warning'
                         }
                       >
-                        {item.statusLabel}
+                        {item.paymentMethod === 'cash' ? 'Efectivo' : item.paymentMethod === 'external_terminal' ? 'Terminal externa' : 'Pey QR'} · {item.paymentStatus === 'paid' ? 'Cobro original pagado' : item.paymentStatus}
+                        {item.commercialReversalStatus ? (item.commercialReversalStatus === 'returned' ? ' · Devolución comercial' : ' · Cancelación comercial') : ''}
+                        {item.refundStatus === 'requested' ? ' · Devolución solicitada' : item.refundStatus === 'evidence_submitted' ? ' · Evidencia sin verificar' : ''}
                       </Badge>
                     </TableCell>
                     <TableCell className="text-right font-semibold tabular-nums">
                       {formatMXN(item.total)}
                     </TableCell>
+                    <TableCell><div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" isLoading={isLoadingDetail} onClick={() => handleViewSale(item)}>Detalle</Button>{item.status === 'completed' && !item.commercialReversalStatus && <><Button size="sm" variant="ghost" onClick={() => handleReverseSale(item, 'cancel')}>Reversa comercial</Button><Button size="sm" variant="ghost" onClick={() => handleReverseSale(item, 'refund')}>Solicitar devolución</Button></>}{item.refundStatus === 'requested' && <Button size="sm" variant="ghost" onClick={() => void handleRefundEvidence(item)}>Registrar evidencia</Button>}</div></TableCell>
                   </TableRow>
                 ))}
               </tbody>
@@ -1087,6 +1187,24 @@ const POSPage = () => {
           </div>
         </form>
       </Modal>
+
+      <Modal open={detailSale !== null} onClose={() => setDetailSale(null)} title={detailSale ? `Venta ${detailSale.folio}` : 'Detalle de venta'} size="md">
+        {detailSale && <div className="space-y-4">
+          <div className="text-sm text-ink-muted">{new Date(detailSale.createdAt).toLocaleString('es-MX')} · {detailSale.paymentMethod === 'cash' ? 'Efectivo' : detailSale.paymentMethod === 'external_terminal' ? 'Terminal externa' : 'Pey QR'}</div>
+          <div className="divide-y divide-border">{detailSale.items.map((item) => <div key={item.productId} className="flex justify-between gap-4 py-2 text-sm"><span>{item.quantity} × {item.name} <span className="text-ink-muted">({item.sku})</span></span><span className="font-medium tabular-nums">{formatMXN(item.lineTotal)}</span></div>)}</div>
+          <div className="space-y-1 border-t border-border pt-3 text-sm"><div className="flex justify-between"><span>Subtotal (precios con IVA incluido)</span><span>{formatMXN(detailSale.subtotal)}</span></div><div className="flex justify-between"><span>Descuento</span><span>{formatMXN(detailSale.discount)}</span></div><div className="flex justify-between"><span>IVA incluido, informativo</span><span>{formatMXN(detailSale.tax)}</span></div><div className="flex justify-between font-bold"><span>Total cobrado</span><span>{formatMXN(detailSale.total)}</span></div></div>
+          {detailSale.reversalReason && <Alert variant="warning" title="Reversa comercial">{detailSale.reversalReason}. El registro original conserva su estado de pago: {detailSale.paymentStatus}. Inventario repuesto: {detailSale.inventoryRestocked ? 'sí' : 'no'}.</Alert>}
+          {detailSale.refundStatus && detailSale.refundStatus !== 'not_requested' && <Alert variant="info" title={detailSale.refundStatus === 'requested' ? 'Devolución solicitada' : detailSale.refundStatus === 'evidence_submitted' ? 'Evidencia recibida, sin verificar' : 'Devolución confirmada'}>Estado de devolución: {detailSale.refundStatus}. La evidencia aportada por un operador no verifica por sí misma una transferencia bancaria.</Alert>}
+          {detailSale.events && detailSale.events.length > 0 && <div className="space-y-2"><h3 className="text-xs font-bold uppercase tracking-wide text-ink-muted">Trazabilidad</h3>{detailSale.events.map((event) => <div key={String(event.eventId)} className="rounded-lg border border-border p-2 text-xs"><span className="font-semibold">{String(event.type)}</span> · {new Date(String(event.createdAt)).toLocaleString('es-MX')}<p className="text-ink-muted">{String(event.reason ?? '')}</p></div>)}</div>}
+        </div>}
+      </Modal>
+      <ProductListPrint
+        open={isProductPrintOpen}
+        onClose={() => setIsProductPrintOpen(false)}
+        businessName={activeBusiness?.name ?? 'Negocio'}
+        products={posProducts}
+        generatedAt={productPrintGeneratedAt}
+      />
     </div>
   );
 };

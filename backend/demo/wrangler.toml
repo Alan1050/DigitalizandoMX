@@ -1,0 +1,19 @@
+name = "digitalizandomx-api-demo-local"
+main = "../src/index.ts"
+compatibility_date = "2026-11-01"
+
+[vars]
+APP_ENV = "development"
+FIREBASE_PROJECT_ID = "demo-digitalizandomx"
+FIRESTORE_EMULATOR_HOST = "127.0.0.1:8080"
+FIREBASE_AUTH_EMULATOR_ENABLED = "true"
+FIREBASE_AUTH_EMULATOR_HOST = "127.0.0.1:9099"
+CORS_ALLOWED_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173"
+PEY_ENABLED = "false"
+PEY_PLATFORM_MERCHANT_ACCOUNTS_APPROVED = "false"
+
+# Wrangler's local R2 emulator only. This is not a Cloudflare bucket binding and
+# this config intentionally has no `--remote` or production resources.
+[[r2_buckets]]
+binding = "MEDIA_BUCKET"
+bucket_name = "digitalizandomx-demo-local"

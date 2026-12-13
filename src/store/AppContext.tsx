@@ -10,11 +10,10 @@ import type {
   DirectoryBusiness,
   FinanceTransaction,
   GuideResource,
-  MarketplaceOrder,
+  PersistedMarketplaceOrder,
   NotificationItem,
   POSProduct,
   POSSaleDraftRecord,
-  PaymentContext,
   SelectedVariantOption,
 } from '../types';
 import {
@@ -23,13 +22,12 @@ import {
   resolveProductUnitPrice,
   validateAndGroupCart,
 } from '../utils/commerce';
-import {
-  cancelOrderAndPayment,
-  createOrderWithPeyPreparation,
-  loadPersistedOrders,
-  persistOrders,
-  refreshOrderPayment,
-} from '../services/orders/OrderService';
+import { createMarketplaceOrders } from '../services/orders/MarketplaceOrdersApi';
+import { subscribeToAuthState, signOutUser } from '../lib/firebase/auth';
+import { isBusinessConfigured, listOwnedBusinesses, type BusinessDocument } from '../services/firestore/businesses';
+import { listPublishedBusinesses } from '../services/firestore/publicDirectory';
+import { markNotificationRead, subscribeToUserNotifications } from '../services/firestore/notifications';
+import { setFavoriteBusiness, subscribeToFavoriteBusinesses } from '../services/firestore/favorites';
 
 
 const EMPTY_USER_PROFILE: DemoUser = {
@@ -52,8 +50,8 @@ interface CartActionResult {
 interface AppContextValue {
   user: DemoUser;
   isAuthenticated: boolean;
-  loginDemo: (overrides?: Partial<DemoUser>) => void;
-  logoutDemo: () => void;
+  authReady: boolean;
+  logoutUser: () => Promise<void>;
   updateUserProfile: (updates: Partial<DemoUser>) => void;
 
   notifications: NotificationItem[];
@@ -61,9 +59,17 @@ interface AppContextValue {
   toggleNotificationRead: (id: string) => void;
 
   businesses: DirectoryBusiness[];
-  addBusiness: (business: DirectoryBusiness) => void;
+  directoryLoading: boolean;
+  directoryError?: string;
+  refreshPublicBusinesses: () => Promise<DirectoryBusiness[]>;
+  ownedBusinesses: BusinessDocument[];
+  activeBusiness?: BusinessDocument;
+  businessesLoading: boolean;
+  businessesError?: string;
+  setActiveBusiness: (businessId: string) => void;
+  refreshOwnedBusinesses: () => Promise<BusinessDocument[]>;
   favoriteBusinessIds: string[];
-  toggleFavoriteBusiness: (businessId: string) => void;
+  toggleFavoriteBusiness: (businessId: string) => Promise<void>;
   selectedLocation: string;
   setSelectedLocation: (city: string) => void;
 
@@ -86,15 +92,11 @@ interface AppContextValue {
   clearBusinessCart: (businessId: string) => void;
 
   // Marketplace Orders & Pey Integration Preparation
-  orders: MarketplaceOrder[];
+  orders: PersistedMarketplaceOrder[];
   submitMarketplaceOrder: (params: {
-    businessId: string;
     contact: CustomerContactInfo;
     idempotencyKey: string;
-    context?: PaymentContext;
-  }) => Promise<{ order: MarketplaceOrder; isDuplicate: boolean }>;
-  refreshMarketplaceOrderPayment: (orderId: string) => Promise<MarketplaceOrder | undefined>;
-  cancelMarketplaceOrder: (orderId: string) => Promise<MarketplaceOrder | undefined>;
+  }) => Promise<{ orders: PersistedMarketplaceOrder[]; isDuplicate: boolean }>;
 
   guides: GuideResource[];
   toggleChecklistItem: (guideId: string, itemId: string) => void;
@@ -118,22 +120,102 @@ const AppContext = React.createContext<AppContextValue | null>(null);
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = React.useState<DemoUser>(EMPTY_USER_PROFILE);
   const [isAuthenticated, setIsAuthenticated] = React.useState<boolean>(false);
+  const [authReady, setAuthReady] = React.useState(false);
   const [notifications, setNotifications] = React.useState<NotificationItem[]>([]);
   const [businesses, setBusinesses] = React.useState<DirectoryBusiness[]>([]);
+  const [directoryLoading, setDirectoryLoading] = React.useState(true);
+  const [directoryError, setDirectoryError] = React.useState<string>();
+  const [ownedBusinesses, setOwnedBusinesses] = React.useState<BusinessDocument[]>([]);
+  const [activeBusinessId, setActiveBusinessId] = React.useState('');
+  const [businessesLoading, setBusinessesLoading] = React.useState(false);
+  const [businessesError, setBusinessesError] = React.useState<string>();
   const [favoriteBusinessIds, setFavoriteBusinessIds] = React.useState<string[]>([]);
   const [selectedLocation, setSelectedLocation] = React.useState<string>('Todas');
   const [cartItems, setCartItems] = React.useState<CartItem[]>([]);
   const [isCartOpen, setIsCartOpen] = React.useState<boolean>(false);
-  const [orders, setOrders] = React.useState<MarketplaceOrder[]>(() => loadPersistedOrders());
+  // Orders are not loaded from browser storage: only server-confirmed order
+  // records may be presented as persisted purchases.
+  const [orders, setOrders] = React.useState<PersistedMarketplaceOrder[]>([]);
   const [guides, setGuides] = React.useState<GuideResource[]>(GUIDE_RESOURCES);
   const [transactions, setTransactions] = React.useState<FinanceTransaction[]>([]);
   const [posProducts, setPosProducts] = React.useState<POSProduct[]>([]);
   const [posHistory, setPosHistory] = React.useState<POSSaleDraftRecord[]>([]);
   const [aiConversations, setAIConversations] = React.useState<AIConversation[]>([]);
 
+  const refreshPublicBusinesses = React.useCallback(async () => {
+    setDirectoryLoading(true);
+    setDirectoryError(undefined);
+    try {
+      const records = await listPublishedBusinesses();
+      setBusinesses(records);
+      return records;
+    } catch (error) {
+      setDirectoryError(error instanceof Error ? error.message : 'No se pudo cargar el directorio.');
+      return [];
+    } finally { setDirectoryLoading(false); }
+  }, []);
+
   React.useEffect(() => {
-    persistOrders(orders);
-  }, [orders]);
+    let cancelled = false;
+    void listPublishedBusinesses().then((records) => {
+      if (!cancelled) { setBusinesses(records); setDirectoryError(undefined); }
+    }).catch((error: unknown) => {
+      if (!cancelled) setDirectoryError(error instanceof Error ? error.message : 'No se pudo cargar el directorio.');
+    }).finally(() => { if (!cancelled) setDirectoryLoading(false); });
+    return () => { cancelled = true; };
+  }, []);
+
+  React.useEffect(() => {
+    let stopNotifications: (() => void) | undefined;
+    let stopFavorites: (() => void) | undefined;
+    const stopAuth = subscribeToAuthState((firebaseUser) => {
+    stopNotifications?.();
+    stopFavorites?.();
+    stopNotifications = undefined;
+    stopFavorites = undefined;
+    setIsAuthenticated(Boolean(firebaseUser));
+    setAuthReady(true);
+    setBusinessesLoading(Boolean(firebaseUser));
+    setBusinessesError(undefined);
+    if (!firebaseUser) { setOwnedBusinesses([]); setActiveBusinessId(''); setNotifications([]); setFavoriteBusinessIds([]); }
+    else {
+      stopNotifications = subscribeToUserNotifications(firebaseUser.uid, setNotifications, () => setNotifications([]));
+      if (firebaseUser.emailVerified) stopFavorites = subscribeToFavoriteBusinesses(firebaseUser.uid, setFavoriteBusinessIds, () => setFavoriteBusinessIds([]));
+      else setFavoriteBusinessIds([]);
+    }
+    setUser(firebaseUser ? {
+      ...EMPTY_USER_PROFILE,
+      id: firebaseUser.uid,
+      firstName: firebaseUser.displayName?.split(' ')[0] ?? '',
+      lastName: firebaseUser.displayName?.split(' ').slice(1).join(' ') ?? '',
+      email: firebaseUser.email ?? '',
+      emailVerified: firebaseUser.emailVerified,
+    } : EMPTY_USER_PROFILE);
+    });
+    return () => { stopNotifications?.(); stopFavorites?.(); stopAuth(); };
+  }, []);
+
+  React.useEffect(() => {
+    if (!authReady) return;
+    if (!isAuthenticated || !user.id) return;
+    let cancelled = false;
+    void listOwnedBusinesses(user.id).then((records) => {
+      if (cancelled) return;
+      setOwnedBusinesses(records);
+      setActiveBusinessId((current) => records.some((item) => item.businessId === current && isBusinessConfigured(item)) ? current : records.find(isBusinessConfigured)?.businessId ?? '');
+    }).catch((error: unknown) => {
+      if (!cancelled) setBusinessesError(error instanceof Error ? error.message : 'No se pudieron consultar los negocios.');
+    }).finally(() => { if (!cancelled) setBusinessesLoading(false); });
+    return () => { cancelled = true; };
+  }, [authReady, isAuthenticated, user.id]);
+
+  const refreshOwnedBusinesses = React.useCallback(async () => {
+    if (!user.id) return [];
+    const records = await listOwnedBusinesses(user.id);
+    setOwnedBusinesses(records);
+    setActiveBusinessId((current) => records.some((item) => item.businessId === current && isBusinessConfigured(item)) ? current : records.find(isBusinessConfigured)?.businessId ?? '');
+    return records;
+  }, [user.id]);
 
   const cartGroups = React.useMemo(
     () => validateAndGroupCart(cartItems, businesses),
@@ -302,64 +384,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const submitMarketplaceOrder = React.useCallback(
     async (params: {
-      businessId: string;
       contact: CustomerContactInfo;
       idempotencyKey: string;
-      context?: PaymentContext;
     }) => {
-      const businessLines = cartItems.filter((i) => i.businessId === params.businessId);
-      const result = await createOrderWithPeyPreparation({
-        businessId: params.businessId,
-        cartItems: businessLines,
-        businesses,
-        existingOrders: orders,
+      const result = await createMarketplaceOrders({
+        items: cartItems.map((item) => ({ productId: item.productId, quantity: item.quantity, selectedVariants: item.selectedVariants })),
         contact: params.contact,
         idempotencyKey: params.idempotencyKey,
-        context: params.context,
       });
-
-      if (!result.isDuplicate) {
-        setOrders((prev) => [result.order, ...prev]);
-        setCartItems((prev) => prev.filter((item) => item.businessId !== params.businessId));
-      }
-
-      return result;
+      setOrders((prev) => [...result.data, ...prev.filter((order) => !result.data.some((created) => created.id === order.id))]);
+      if (!result.duplicate) setCartItems([]);
+      return { orders: result.data, isDuplicate: result.duplicate === true };
     },
-    [businesses, cartItems, orders]
+    [cartItems]
   );
 
-  const refreshMarketplaceOrderPayment = React.useCallback(
-    async (orderId: string) => {
-      const target = orders.find((o) => o.id === orderId);
-      if (!target) return undefined;
-      const updated = await refreshOrderPayment(target);
-      setOrders((prev) => prev.map((o) => (o.id === orderId ? updated : o)));
-      return updated;
-    },
-    [orders]
-  );
-
-  const cancelMarketplaceOrder = React.useCallback(
-    async (orderId: string) => {
-      const target = orders.find((o) => o.id === orderId);
-      if (!target) return undefined;
-      const updated = await cancelOrderAndPayment(target);
-      setOrders((prev) => prev.map((o) => (o.id === orderId ? updated : o)));
-      return updated;
-    },
-    [orders]
-  );
-
-  const loginDemo = React.useCallback((overrides?: Partial<DemoUser>) => {
-    if (overrides) {
-      setUser((prev) => ({ ...prev, ...overrides }));
-    }
-    setIsAuthenticated(true);
-  }, []);
-
-  const logoutDemo = React.useCallback(() => {
-    setIsAuthenticated(false);
-    setUser(EMPTY_USER_PROFILE);
+  const logoutUser = React.useCallback(async () => {
+    await signOutUser();
   }, []);
 
   const updateUserProfile = React.useCallback((updates: Partial<DemoUser>) => {
@@ -368,25 +409,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const markAllNotificationsRead = React.useCallback(() => {
     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
-  }, []);
+    void Promise.all(notifications.filter((item) => !item.read).map((item) => markNotificationRead(item.id).catch(() => undefined)));
+  }, [notifications]);
 
   const toggleNotificationRead = React.useCallback((id: string) => {
     setNotifications((prev) =>
       prev.map((n) => (n.id === id ? { ...n, read: !n.read } : n))
     );
-  }, []);
+    const current = notifications.find((item) => item.id === id);
+    if (current) void markNotificationRead(id, !current.read).catch(() => undefined);
+  }, [notifications]);
 
-  const addBusiness = React.useCallback((business: DirectoryBusiness) => {
-    setBusinesses((prev) => [business, ...prev]);
-  }, []);
-
-  const toggleFavoriteBusiness = React.useCallback((businessId: string) => {
-    setFavoriteBusinessIds((prev) =>
-      prev.includes(businessId)
-        ? prev.filter((id) => id !== businessId)
-        : [...prev, businessId]
-    );
-  }, []);
+  const toggleFavoriteBusiness = React.useCallback(async (businessId: string) => {
+    if (!user.id || !user.emailVerified) throw new Error('Inicia sesión y verifica tu correo para guardar favoritos.');
+    await setFavoriteBusiness(user.id, businessId, !favoriteBusinessIds.includes(businessId));
+  }, [user.id, user.emailVerified, favoriteBusinessIds]);
 
   const toggleChecklistItem = React.useCallback((guideId: string, itemId: string) => {
     setGuides((prev) =>
@@ -418,6 +455,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     );
   }, []);
 
+  const setActiveBusiness = React.useCallback((businessId: string) => {
+    if (!ownedBusinesses.some((business) => business.businessId === businessId && isBusinessConfigured(business))) return;
+    if (activeBusinessId === businessId) return;
+    setTransactions([]); setPosProducts([]); setPosHistory([]);
+    setActiveBusinessId(businessId);
+  }, [ownedBusinesses, activeBusinessId]);
+
   const addPOSSaleDraft = React.useCallback((draft: POSSaleDraftRecord) => {
     setPosHistory((prev) => [draft, ...prev]);
   }, []);
@@ -434,14 +478,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const value: AppContextValue = {
     user,
     isAuthenticated,
-    loginDemo,
-    logoutDemo,
+    authReady,
+    logoutUser,
     updateUserProfile,
     notifications,
     markAllNotificationsRead,
     toggleNotificationRead,
     businesses,
-    addBusiness,
+    directoryLoading,
+    directoryError,
+    refreshPublicBusinesses,
+    ownedBusinesses,
+    activeBusiness: ownedBusinesses.find((business) => business.businessId === activeBusinessId),
+    businessesLoading,
+    businessesError,
+    setActiveBusiness,
+    refreshOwnedBusinesses,
     favoriteBusinessIds,
     toggleFavoriteBusiness,
     selectedLocation,
@@ -459,8 +511,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     clearBusinessCart,
     orders,
     submitMarketplaceOrder,
-    refreshMarketplaceOrderPayment,
-    cancelMarketplaceOrder,
     guides,
     toggleChecklistItem,
     transactions,

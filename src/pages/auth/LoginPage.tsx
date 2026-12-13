@@ -2,48 +2,49 @@ import React from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Mail, Lock, Eye, EyeOff } from 'lucide-react';
 import { Alert, Button, Input } from '../../components/ui';
-import { useApp } from '../../store/AppContext';
 import { AuthShell } from './AuthShell';
+import { signIn } from '../../lib/firebase/auth';
+import { getAuthErrorMessage, isValidEmail } from '../../lib/firebase/authMessages';
 
 const LoginPage = () => {
   const navigate = useNavigate();
-  const { loginDemo } = useApp();
 
-  const [email, setEmail] = React.useState('alan@cafetierra.mx');
-  const [password, setPassword] = React.useState('demo1234');
+  const [email, setEmail] = React.useState('');
+  const [password, setPassword] = React.useState('');
   const [showPassword, setShowPassword] = React.useState(false);
   const [rememberMe, setRememberMe] = React.useState(true);
   const [isLoading, setIsLoading] = React.useState(false);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
-  const [statusMsg, setStatusMsg] = React.useState<string | null>(null);
+  const [isOnline, setIsOnline] = React.useState(() => typeof navigator === 'undefined' || navigator.onLine);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  React.useEffect(() => {
+    const updateOnline = () => setIsOnline(navigator.onLine);
+    window.addEventListener('online', updateOnline);
+    window.addEventListener('offline', updateOnline);
+    return () => { window.removeEventListener('online', updateOnline); window.removeEventListener('offline', updateOnline); };
+  }, []);
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
-    setStatusMsg(null);
 
-    if (!email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    if (!isValidEmail(email)) {
       setErrorMsg('Ingresa un correo electrónico válido.');
       return;
     }
-    if (password.length < 6) {
-      setErrorMsg('La contraseña debe tener al menos 6 caracteres.');
+    if (!password) {
+      setErrorMsg('Ingresa tu contraseña.');
       return;
     }
 
     setIsLoading(true);
-    window.setTimeout(() => {
-      setIsLoading(false);
-      if (email.toLowerCase().includes('error')) {
-        setErrorMsg(
-          'Simulación de error: el correo o contraseña no coinciden. Prueba con otra dirección.'
-        );
-        return;
-      }
-      loginDemo({ email: email.trim() });
-      setStatusMsg('Acceso local validado. Entrando al panel...');
-      navigate('/app');
-    }, 550);
+    try {
+      const user = await signIn(email.trim(), password, rememberMe);
+      if (user.emailVerified) navigate('/app', { replace: true });
+      else navigate('/verify-email', { replace: true, state: { email: user.email ?? email.trim() } });
+    } catch (error) {
+      setErrorMsg(getAuthErrorMessage(error, 'login'));
+    } finally { setIsLoading(false); }
   };
 
   return (
@@ -60,18 +61,12 @@ const LoginPage = () => {
       }
     >
       <div className="space-y-4">
-        <Alert variant="info">
-          Acceso demostrativo local. No existe un servidor de autenticación conectado todavía.
-        </Alert>
+        {!isOnline && <Alert variant="warning" title="Sin conexión">Necesitas conexión a internet para iniciar sesión.</Alert>}
 
         {errorMsg && (
           <Alert variant="danger" title="No fue posible iniciar sesión">
             {errorMsg}
           </Alert>
-        )}
-
-        {statusMsg && (
-          <Alert variant="success">{statusMsg}</Alert>
         )}
 
         <form onSubmit={handleSubmit} className="space-y-4" noValidate>
@@ -88,7 +83,7 @@ const LoginPage = () => {
 
           <div className="space-y-1">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-ink">Contraseña</span>
+              <label htmlFor="login-password" className="text-xs font-medium text-ink">Contraseña</label>
               <Link
                 to="/forgot-password"
                 className="text-xs font-medium text-brand hover:underline"
@@ -98,6 +93,7 @@ const LoginPage = () => {
             </div>
             <Input
               type={showPassword ? 'text' : 'password'}
+              id="login-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Mínimo 6 caracteres"
@@ -137,6 +133,7 @@ const LoginPage = () => {
             variant="brand"
             size="lg"
             isLoading={isLoading}
+            disabled={!isOnline}
             className="w-full"
           >
             Entrar al panel

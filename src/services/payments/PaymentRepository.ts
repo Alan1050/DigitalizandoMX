@@ -9,8 +9,6 @@ function readStorage(): PaymentRecord[] {
   return [];
 }
 
-function writeStorage(_records: PaymentRecord[]): void {}
-
 export class PaymentRepository {
   findByOrderId(orderId: string): PaymentRecord | undefined {
     return readStorage().find((rec) => rec.orderId === orderId);
@@ -32,7 +30,6 @@ export class PaymentRepository {
     } else {
       all.unshift(record);
     }
-    writeStorage(all);
     return record;
   }
 

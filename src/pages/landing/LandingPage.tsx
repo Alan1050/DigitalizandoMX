@@ -1,5 +1,5 @@
 import React from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import {
   BookOpen,
   PieChart,
@@ -62,7 +62,7 @@ const CORE_MODULES: SolutionItem[] = [
     subtitle: 'Criterio operativo integrado',
     description:
       'Consultor conversacional conectado al contexto local de tu negocio para revisar margen, existencias y operación.',
-    link: '/app/ai',
+    link: '/app',
     icon: Sparkles,
   },
 ];
@@ -91,8 +91,12 @@ const HOW_IT_WORKS = [
 type LegalModalKind = 'privacy' | 'terms' | 'contact' | null;
 
 const LandingPage = () => {
+  const location = useLocation();
   const [isMenuOpen, setIsMenuOpen] = React.useState(false);
-  const [legalModal, setLegalModal] = React.useState<LegalModalKind>(null);
+  const [legalModal, setLegalModal] = React.useState<LegalModalKind>(() => {
+    const requested = (location.state as { openLegal?: LegalModalKind } | null)?.openLegal;
+    return requested === 'privacy' || requested === 'terms' ? requested : null;
+  });
   const drawerId = React.useId();
   const menuButtonRef = React.useRef<HTMLButtonElement>(null);
   const closeMenu = React.useCallback(() => setIsMenuOpen(false), []);
@@ -535,7 +539,7 @@ const LandingPage = () => {
               <li><Link to="/app/guide" className="hover:text-ink">Guía para emprender</Link></li>
               <li><Link to="/app/finance" className="hover:text-ink">Finanzas empresariales</Link></li>
               <li><Link to="/app/pos" className="hover:text-ink">Sistema POS y CoDi</Link></li>
-              <li><Link to="/app/ai" className="hover:text-ink">Asistente IA</Link></li>
+              <li><Link to="/app" className="hover:text-ink">Panel empresarial</Link></li>
             </ul>
           </div>
 
@@ -588,21 +592,22 @@ const LandingPage = () => {
         {legalModal === 'privacy' && (
           <div className="space-y-3 text-sm text-ink-muted leading-relaxed">
             <p>
-              Esta versión de demostración opera exclusivamente en el navegador del usuario y no envía información personal ni financiera a servidores externos.
+              DigitalizandoMX utiliza Firebase Authentication para administrar el acceso. El perfil básico de cuenta se guarda en Cloud Firestore; las contraseñas son administradas por Firebase Authentication y no se almacenan en el perfil.
             </p>
             <p>
-              Al implementarse un entorno productivo, el tratamiento de datos cumplirá con la Ley Federal de Protección de Datos Personales en Posesión de los Particulares (LFPDPPP) vigente en México.
+              Este resumen no sustituye el aviso integral con identidad del responsable, finalidades, transferencias, conservación y medios para ejercer derechos. El aviso definitivo debe completarse y revisarse antes de operar públicamente.
             </p>
           </div>
         )}
         {legalModal === 'terms' && (
           <div className="space-y-3 text-sm text-ink-muted leading-relaxed">
             <p>
-              DigitalizandoMX presenta un prototipo interactivo de su ecosistema empresarial. Los datos financieros, catálogos, folios POS y respuestas del asistente mostrados dentro de la aplicación son ejemplos demostrativos.
+              Una cuenta permite acceder a las funciones disponibles de DigitalizandoMX y configurar negocios asociados a esa identidad. Cada usuario es responsable de la exactitud de la información que registra y de proteger el acceso a su cuenta.
             </p>
             <p>
-              Los flujos de cobro QR CoDi y enlaces digitales ilustran la experiencia de usuario y no procesan transacciones monetarias reales.
+              La disponibilidad de cobros depende de la configuración y confirmación de los proveedores correspondientes. La creación de una solicitud o la redirección del navegador no acredita por sí sola que un pago se haya recibido.
             </p>
+            <p>Estos términos son un resumen operativo y requieren revisión legal antes de su publicación definitiva.</p>
           </div>
         )}
         {legalModal === 'contact' && (

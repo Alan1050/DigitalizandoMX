@@ -1,0 +1,44 @@
+name = "digitalizandomx-api"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+
+[triggers]
+crons = ["* * * * *"]
+
+[vars]
+APP_ENV = "development"
+CORS_ALLOWED_ORIGINS = "http://localhost:5173"
+FIREBASE_PROJECT_ID = "digitalizandomx-202fe"
+R2_PUBLIC_BASE_URL = "https://pub-c6e290a996204d57adf7a4848b5138a8.r2.dev"
+PEY_ENABLED = "false"
+PEY_PLATFORM_MERCHANT_ACCOUNTS_APPROVED = "false"
+
+[[r2_buckets]]
+binding = "MEDIA_BUCKET"
+bucket_name = "negocios"
+
+[env.staging]
+name = "digitalizandomx-api-staging"
+[env.staging.vars]
+APP_ENV = "staging"
+CORS_ALLOWED_ORIGINS = ""
+FIREBASE_PROJECT_ID = ""
+R2_PUBLIC_BASE_URL = ""
+PEY_ENABLED = "false"
+PEY_PLATFORM_MERCHANT_ACCOUNTS_APPROVED = "false"
+[[env.staging.r2_buckets]]
+binding = "MEDIA_BUCKET"
+bucket_name = "REPLACE_WITH_EXISTING_STAGING_BUCKET_NAME"
+
+[env.production]
+name = "digitalizandomx-api-production"
+[env.production.vars]
+APP_ENV = "production"
+CORS_ALLOWED_ORIGINS = ""
+FIREBASE_PROJECT_ID = ""
+R2_PUBLIC_BASE_URL = ""
+PEY_ENABLED = "false"
+PEY_PLATFORM_MERCHANT_ACCOUNTS_APPROVED = "false"
+[[env.production.r2_buckets]]
+binding = "MEDIA_BUCKET"
+bucket_name = "REPLACE_WITH_EXISTING_PRODUCTION_BUCKET_NAME"

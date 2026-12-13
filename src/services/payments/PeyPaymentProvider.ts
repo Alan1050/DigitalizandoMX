@@ -1,4 +1,3 @@
-import { PUBLIC_ENV } from '../../config/env';
 import type { PaymentMethodFlow } from '../../types';
 import type {
   PaymentProvider,
@@ -7,84 +6,53 @@ import type {
 } from './types';
 
 /**
- * Official Pey Payment Provider Adapter (Skeleton).
+ * The provider-backed marketplace checkout stays disabled until server-side
+ * merchant routing and authoritative catalog/order persistence are available.
  *
  * SECURITY & ARCHITECTURE BOUNDARY:
  * - Never embed Pey secret API keys, client secrets, or webhook signing keys here.
  * - Live requests to Pey must be proxied through a trusted DigitalizandoMX backend
  *   endpoint that recalculates amounts from the database and validates permissions.
  *
- * PENDING OFFICIAL PEY API SPECIFICATION:
- * - Base URL & sandbox/production environments
- * - Authentication header scheme (Bearer / OAuth / HMAC)
- * - Endpoint & schema for Payment Link creation (Web/App checkout)
- * - Endpoint & schema for QR charge creation (POS in-person counter)
- * - Transaction status query contract & status enum mapping
- * - Webhook payload schema & cryptographic signature verification
+ * The official API contract is implemented server-side for CoDi POS. Payment
+ * Links remain disabled because Pey binds each API key to one account and the
+ * marketplace has no approved per-merchant key routing or server catalog source.
  */
 export class PeyPaymentProvider implements PaymentProvider {
   readonly providerKey = 'pey' as const;
 
   isConfigured(): boolean {
-    // Enable only when safe public flag AND backend Pey integration are genuinely active.
-    return PUBLIC_ENV.peyPublicEnabled && false;
+    return false;
   }
 
   async createPaymentLink(
     _payload: PaymentRequestPayload
   ): Promise<PaymentProviderResponse> {
     void _payload;
-    return {
-      integrationConfigured: false,
-      flow: 'pey_payment_link',
-      status: 'pending',
-      uiState: 'not_enabled',
-      message:
-        'El servicio de pagos por enlace con Pey todavía no está habilitado. El pedido quedó guardado como pendiente.',
-    };
+    throw new Error('Payment Links están bloqueados: falta confirmar con Pey el modelo de API keys por comercio y conectar el catálogo autoritativo en el Worker.');
   }
 
   async createQrCharge(
     _payload: PaymentRequestPayload
   ): Promise<PaymentProviderResponse> {
     void _payload;
-    return {
-      integrationConfigured: false,
-      flow: 'pey_qr',
-      status: 'pending',
-      uiState: 'not_enabled',
-      message:
-        'El cobro presencial mediante QR de Pey está pendiente de habilitación.',
-    };
+    throw new Error('Los cobros QR deben iniciarse mediante el endpoint autenticado del Worker.');
   }
 
   async getTransactionStatus(
     flow: PaymentMethodFlow,
     externalReference?: string
   ): Promise<PaymentProviderResponse> {
-    return {
-      integrationConfigured: false,
-      flow,
-      status: externalReference ? 'processing' : 'pending',
-      uiState: 'not_enabled',
-      externalReference,
-      message:
-        'No existe conexión activa con la API oficial de Pey. El estado solo se confirmará cuando el proveedor responda desde el servidor.',
-    };
+    void externalReference;
+    throw new Error(`La consulta de estado Pey (${flow}) requiere el endpoint del Worker.`);
   }
 
   async cancelTransaction(
     flow: PaymentMethodFlow,
     externalReference?: string
   ): Promise<PaymentProviderResponse> {
-    return {
-      integrationConfigured: false,
-      flow,
-      status: 'cancelled',
-      uiState: 'cancelled',
-      externalReference,
-      message: 'Solicitud de cobro cancelada antes de confirmarse con Pey.',
-    };
+    void externalReference;
+    throw new Error(`No se puede cancelar ${flow} localmente; primero se necesita una operación de cancelación oficial de Pey.`);
   }
 }
 

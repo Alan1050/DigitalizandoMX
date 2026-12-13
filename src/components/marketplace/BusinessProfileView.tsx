@@ -72,14 +72,13 @@ export function BusinessProfileView({
 
   const handleToggleFav = () => {
     if (isPreview) return;
-    toggleFavoriteBusiness(business.id);
-    showToast({
-      variant: 'info',
-      title: isFavorite ? 'Quitado de favoritos' : 'Guardado en favoritos',
-      description: `${business.name} ${
-        isFavorite ? 'se retiró de' : 'se guardó en'
-      } tus favoritos locales.`,
-    });
+    void toggleFavoriteBusiness(business.id).then(() => showToast({
+      variant: 'info', title: isFavorite ? 'Quitado de favoritos' : 'Guardado en favoritos',
+      description: `${business.name} ${isFavorite ? 'se retiró de' : 'se guardó en'} tus favoritos.`,
+    })).catch((error: unknown) => showToast({
+      variant: 'danger', title: 'No se pudo guardar',
+      description: error instanceof Error ? error.message : 'No se pudo actualizar favoritos.',
+    }));
   };
 
   const handleSendInquiry = (e: React.FormEvent) => {
@@ -186,9 +185,9 @@ export function BusinessProfileView({
                 ` (${business.reviewsCount})`}
             </span>
           )}
-          <span className={business.openNow ? 'text-brand font-medium' : 'text-ink-subtle'}>
+          {typeof business.openNow === 'boolean' && <span className={business.openNow ? 'text-brand font-medium' : 'text-ink-subtle'}>
             {business.openNow ? 'Abierto ahora' : 'Cerrado en este horario'}
-          </span>
+          </span>}
         </div>
       </div>
 

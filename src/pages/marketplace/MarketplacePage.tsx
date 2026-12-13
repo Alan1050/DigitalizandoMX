@@ -88,7 +88,7 @@ const MarketplacePage = () => {
           <div className="space-y-2">
             <BrandLogo size="sm" />
             <p className="text-xs text-ink-muted max-w-md">
-              Directorio demostrativo de negocios locales y ecosistema digital para emprendedores y PyMEs en México.
+              Descubre negocios y productos publicados por comerciantes locales en México.
             </p>
           </div>
           <nav className="flex flex-wrap gap-x-6 gap-y-2 text-xs font-medium text-ink-muted" aria-label="Enlaces del pie de página">
@@ -98,7 +98,7 @@ const MarketplacePage = () => {
             <Link to="/app/guide" className="hover:text-ink">Guía para emprender</Link>
             <Link to="/app/finance" className="hover:text-ink">Finanzas</Link>
             <Link to="/app/pos" className="hover:text-ink">Sistema POS</Link>
-            <Link to="/app/ai" className="hover:text-ink">Asistente IA</Link>
+            <Link to="/app" className="hover:text-ink">Panel empresarial</Link>
           </nav>
         </div>
       </footer>

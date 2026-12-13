@@ -101,19 +101,20 @@ export interface DirectoryBusiness {
   name: string;
   categoryId: BusinessCategoryId;
   categoryLabel: string;
-  businessType: BusinessType;
-  modality: BusinessModality;
+  businessType?: BusinessType;
+  modality?: BusinessModality;
   city: string;
   state: string;
   zone: string;
   address: string;
+  location?: import('./location').BusinessLocation;
   /** Optional real rating only when actual data exists; omitted on demo listings */
   rating?: number;
   reviewsCount?: number;
   /** Visual showcase highlight for demo marketplace layout */
   featured?: boolean;
-  isDemoData: boolean;
-  openNow: boolean;
+  isDemoData?: boolean;
+  openNow?: boolean;
   phone: string;
   whatsapp: string;
   email: string;
@@ -168,7 +169,7 @@ export interface POSProduct {
   id: string;
   sku: string;
   name: string;
-  category: 'Bebidas' | 'Alimentos' | 'Panadería' | 'Grano y Retail';
+  category: string;
   price: number;
   stock: number;
   minStock: number;
@@ -348,4 +349,31 @@ export interface MarketplaceOrder {
   paymentReference?: string;
   paymentProvider: 'pey';
   paymentDetails: PaymentIntentSnapshot;
+}
+
+export type OrderCommercialStatus = 'pending' | 'accepted' | 'preparing' | 'ready' | 'out_for_delivery' | 'delivered' | 'cancelled';
+export type OrderFinancialStatus = 'unpaid' | 'pending' | 'partially_paid' | 'paid' | 'overpaid' | 'failed' | 'expired' | 'late_payment_review' | 'refunded';
+/** Server-owned Firestore order snapshot. Money fields ending in Minor are integer centavos. */
+export interface PersistedMarketplaceOrder {
+  id: string;
+  orderId: string;
+  orderNumber: string;
+  checkoutId: string;
+  customerId: string;
+  businessId: string;
+  businessName: string;
+  ownerId: string;
+  items: { productId: string; productName: string; productImage?: string; selectedVariants: SelectedVariantOption[]; quantity: number; unitPriceMinor: number; subtotalMinor: number }[];
+  subtotalMinor: number;
+  discountMinor: number;
+  taxMinor: number;
+  totalMinor: number;
+  currency: 'MXN';
+  contact: CustomerContactInfo;
+  orderStatus: OrderCommercialStatus;
+  paymentStatus: OrderFinancialStatus;
+  reservationId: string;
+  reservationExpiresAt: string;
+  createdAt: string;
+  updatedAt: string;
 }

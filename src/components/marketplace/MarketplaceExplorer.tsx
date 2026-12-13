@@ -73,6 +73,9 @@ export function MarketplaceExplorer({
   const navigate = useNavigate();
   const {
     businesses,
+    directoryLoading,
+    directoryError,
+    refreshPublicBusinesses,
     favoriteBusinessIds,
     selectedLocation,
     setSelectedLocation,
@@ -129,7 +132,7 @@ export function MarketplaceExplorer({
         !q ||
         b.name.toLowerCase().includes(q) ||
         b.categoryLabel.toLowerCase().includes(q) ||
-        b.businessType.toLowerCase().includes(q) ||
+        (b.businessType ?? '').toLowerCase().includes(q) ||
         b.city.toLowerCase().includes(q) ||
         b.shortDescription.toLowerCase().includes(q) ||
         b.tags.some((t) => t.toLowerCase().includes(q)) ||
@@ -146,7 +149,7 @@ export function MarketplaceExplorer({
         selectedType === 'Todos' || b.businessType === selectedType;
       const matchesModality =
         selectedModality === 'Todas' || b.modality === selectedModality;
-      const matchesOpen = !onlyOpenNow || b.openNow;
+      const matchesOpen = !onlyOpenNow || b.openNow === true;
       const matchesFav =
         !onlyFavorites || favoriteBusinessIds.includes(b.id);
       const matchesFeatures =
@@ -244,7 +247,7 @@ export function MarketplaceExplorer({
               <div className="lg:col-span-6 space-y-6">
                 <div className="space-y-2.5">
                   <p className="text-xs font-semibold text-brand">
-                    Directorio comercial de México · Catálogo demostrativo
+                    Directorio de negocios publicados en México
                   </p>
                   <div className="h-1 w-14 rounded-full bg-brand-gradient" aria-hidden="true" />
                 </div>
@@ -485,7 +488,7 @@ export function MarketplaceExplorer({
                 className="h-9 px-3 rounded-lg border border-border bg-surface text-xs font-medium text-ink focus:outline-none focus:border-brand cursor-pointer"
               >
                 <option value="relevance">Orden: Relevancia</option>
-                <option value="featured">Orden: Destacados demo</option>
+                <option value="featured">Orden: Destacados</option>
                 <option value="recent">Orden: Más recientes</option>
                 <option value="rating">Orden: Calificación</option>
               </select>
@@ -584,22 +587,26 @@ export function MarketplaceExplorer({
           )}
         </section>
 
-        {sortBy === 'rating' && !hasRatedBusinesses && (
+        {sortBy === 'rating' && !hasRatedBusinesses && businesses.length > 0 && (
           <Alert variant="info">
-            Los establecimientos demostrativos aún no cuentan con calificaciones reales verificadas; mostramos los resultados sin inventar puntuaciones.
+            No hay calificaciones verificadas para estos establecimientos; no mostramos puntuaciones estimadas.
           </Alert>
         )}
 
+        {directoryError && <Alert variant="danger" title="No se pudo cargar el directorio">{directoryError}</Alert>}
+
         {/* Spacious Business Grid */}
-        {filteredBusinesses.length === 0 ? (
+        {directoryLoading ? (
+          <div className="grid min-h-48 place-items-center text-sm text-ink-muted" role="status">Cargando negocios publicados…</div>
+        ) : filteredBusinesses.length === 0 ? (
           <EmptyState
             icon={<Search className="w-5 h-5" />}
-            title="No encontramos establecimientos con esa combinación"
-            description="Prueba con otra categoría, cambia la ciudad o limpia los filtros activos."
+            title={directoryError ? 'No se pudo consultar el directorio' : businesses.length === 0 ? 'Aún no hay negocios publicados' : 'No encontramos establecimientos con esa combinación'}
+            description={directoryError ? 'Revisa tu conexión e intenta cargar nuevamente los negocios publicados.' : businesses.length === 0 ? 'Los negocios aparecerán aquí cuando completen y publiquen su perfil.' : 'Prueba con otra categoría, cambia la ciudad o limpia los filtros activos.'}
             action={
-              <Button variant="outline" size="sm" onClick={resetAllFilters}>
-                Limpiar filtros
-              </Button>
+              directoryError
+                ? <Button variant="outline" size="sm" onClick={() => { void refreshPublicBusinesses(); }}>Reintentar</Button>
+                : <Button variant="outline" size="sm" onClick={resetAllFilters}>Limpiar filtros</Button>
             }
           />
         ) : (
@@ -616,9 +623,10 @@ export function MarketplaceExplorer({
                       title: saved ? 'Guardado en favoritos' : 'Quitado de favoritos',
                       description: `${name} ${
                         saved ? 'se agregó' : 'se retiró'
-                      } de tu lista local.`,
+                      } de tu lista.`,
                     })
                   }
+                  onSaveError={(message) => showToast({ variant: 'danger', title: 'No se pudo guardar', description: message })}
                 />
               ))}
             </div>
@@ -683,7 +691,7 @@ export function MarketplaceExplorer({
             to="/registrar-negocio"
             className="text-xs font-medium text-ink-muted hover:text-brand transition-colors"
           >
-            ¿Tienes un establecimiento? Regístralo en el directorio demostrativo
+            ¿Tienes un establecimiento? Regístralo en el directorio
           </Link>
         </div>
       </div>

@@ -27,14 +27,14 @@ export function AuthShell({ title, subtitle, children, footer }: AuthShellProps)
                 Tu operación comercial, finanzas y cobros desde un solo entorno.
               </h2>
               <p className="text-sm text-rail-muted leading-relaxed">
-                Accede al entorno de demostración de DigitalizandoMX. Los formularios validan tus datos en pantalla y están listos para conectarse a tu proveedor de autenticación.
+                Accede a tu cuenta de DigitalizandoMX. Firebase Authentication protege el inicio de sesión y el perfil de cuenta se sincroniza con Firestore.
               </p>
               <ul className="space-y-3 pt-2">
                 {[
                   'Directorio público y perfil de negocio',
                   'Guía práctica con checklists de formalización',
-                  'Finanzas en MXN y Sistema POS con CoDi',
-                  'Asistente IA integrado al contexto operativo',
+                  'Punto de venta e inventario por negocio',
+                  'Herramientas empresariales modulares',
                 ].map((item) => (
                   <li key={item} className="flex items-start gap-2.5 text-sm text-rail-fg/90">
                     <Check className="w-4 h-4 text-cyan shrink-0 mt-0.5" />
@@ -46,7 +46,7 @@ export function AuthShell({ title, subtitle, children, footer }: AuthShellProps)
           </div>
 
           <div className="rounded-xl bg-white/5 border border-rail-border p-4 text-xs text-rail-muted leading-relaxed">
-            Entorno de demostración frontend: no se almacenan contraseñas ni se envían credenciales a servidores externos.
+            Las contraseñas son gestionadas por Firebase Authentication. No las guardamos en el perfil de Firestore.
           </div>
         </div>
       </aside>
@@ -81,7 +81,7 @@ export function AuthShell({ title, subtitle, children, footer }: AuthShellProps)
         </div>
 
         <div className="max-w-md w-full mx-auto text-center text-xs text-ink-subtle">
-          DigitalizandoMX · Plataforma preparada para integración de identidad
+          DigitalizandoMX · Acceso seguro a tu espacio de trabajo
         </div>
       </main>
     </div>

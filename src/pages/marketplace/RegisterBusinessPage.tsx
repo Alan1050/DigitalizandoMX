@@ -23,6 +23,10 @@ import {
 } from '../../components/ui';
 import { BusinessCard } from '../../components/marketplace/BusinessCard';
 import { BusinessProfileView } from '../../components/marketplace/BusinessProfileView';
+import { ImageUpload } from '../../components/ui/ImageUpload';
+import { BusinessLocationFields } from '../../components/business/BusinessLocationFields';
+import type { StoredImageReference } from '../../services/storage/CloudflareStorageService';
+import { listOwnedBusinesses, saveBusiness } from '../../services/firestore/businesses';
 import { DIRECTORY_CATEGORIES, getCategoryLabel } from '../../data/categories';
 import { useApp } from '../../store/AppContext';
 import type {
@@ -33,6 +37,10 @@ import type {
   BusinessType,
   DirectoryBusiness,
 } from '../../types';
+import type { BusinessLocation } from '../../types/location';
+import type { BusinessSystemId } from '../../types/systems';
+import { SystemSelectionCards } from '../../components/systems/SystemSelectionCards';
+import { buildSystemConfiguration, normalizeEnabledSystems } from '../../services/systems/systemSelection';
 
 const STEPS = [
   { num: 1, title: 'Identidad y giro' },
@@ -52,24 +60,15 @@ const FEATURE_TAGS = [
   'Atención WhatsApp',
 ];
 
-const SAMPLE_COVERS = [
-  {
-    label: 'Cafetería / Alimentos',
-    url: 'https://images.unsplash.com/photo-1554118811-1e0d58224f24?q=80&w=1200&auto=format&fit=crop',
-  },
-  {
-    label: 'Tienda / Comercio',
-    url: 'https://images.unsplash.com/photo-1441986300917-64674bd600d8?q=80&w=1200&auto=format&fit=crop',
-  },
-  {
-    label: 'Servicios / Estudio',
-    url: 'https://images.unsplash.com/photo-1454165804606-c3d57bc86b40?q=80&w=1200&auto=format&fit=crop',
-  },
-];
+function formatLocationAddress(location: BusinessLocation): string {
+  const street = [location.street, location.exteriorNumber].filter(Boolean).join(' ');
+  const interior = location.interiorNumber ? `Interior ${location.interiorNumber}` : '';
+  return [street, interior, location.settlementName, location.postalCode, location.localityName, location.municipalityName, location.stateName].filter(Boolean).join(', ');
+}
 
 const RegisterBusinessPage = () => {
   const navigate = useNavigate();
-  const { addBusiness } = useApp();
+  const { user, isAuthenticated, authReady, refreshOwnedBusinesses } = useApp();
   const { showToast } = useToast();
 
   const [step, setStep] = React.useState(1);
@@ -84,12 +83,10 @@ const RegisterBusinessPage = () => {
     React.useState<BusinessModality>('Presencial y digital');
   const [shortDescription, setShortDescription] = React.useState('');
   const [about, setAbout] = React.useState('');
+  const [enabledSystems, setEnabledSystems] = React.useState<BusinessSystemId[]>([]);
 
   // Step 2: Location, schedule, contact, socials
-  const [city, setCity] = React.useState('');
-  const [stateName, setStateName] = React.useState('');
-  const [zone, setZone] = React.useState('');
-  const [address, setAddress] = React.useState('');
+  const [location, setLocation] = React.useState<BusinessLocation>({ countryCode: 'MX', countryName: 'México' });
   const [phone, setPhone] = React.useState('');
   const [whatsapp, setWhatsapp] = React.useState('');
   const [email, setEmail] = React.useState('');
@@ -97,13 +94,16 @@ const RegisterBusinessPage = () => {
   const [instagram, setInstagram] = React.useState('');
   const [facebook, setFacebook] = React.useState('');
   const [tiktok, setTiktok] = React.useState('');
-  const [weekdayHours, setWeekdayHours] = React.useState('09:00 – 19:00');
-  const [saturdayHours, setSaturdayHours] = React.useState('10:00 – 15:00');
+  const [weekdayHours, setWeekdayHours] = React.useState('');
+  const [saturdayHours, setSaturdayHours] = React.useState('');
 
   // Step 3: Photos, features, products, services
-  const [coverImage, setCoverImage] = React.useState(SAMPLE_COVERS[0].url);
-  const [extraImage, setExtraImage] = React.useState('');
-  const [features, setFeatures] = React.useState<string[]>(['Acepta CoDi']);
+  const [businessDraftId, setBusinessDraftId] = React.useState<string>(() => crypto.randomUUID());
+  const [coverImage, setCoverImage] = React.useState<StoredImageReference>();
+  const [extraImage, setExtraImage] = React.useState<StoredImageReference>();
+  const [draftCreated, setDraftCreated] = React.useState(false);
+  const [saving, setSaving] = React.useState(false);
+  const [features, setFeatures] = React.useState<string[]>([]);
 
   const [products, setProducts] = React.useState<BusinessProductItem[]>([]);
   const [prodName, setProdName] = React.useState('');
@@ -118,6 +118,35 @@ const RegisterBusinessPage = () => {
   const [srvInstructions, setSrvInstructions] = React.useState(
     'Solicita disponibilidad o cotización por WhatsApp o correo.'
   );
+
+  React.useEffect(() => {
+    if (!authReady || !isAuthenticated || !user.id || draftCreated) return;
+    let cancelled = false;
+    void listOwnedBusinesses(user.id).then((businesses) => {
+      const draft = businesses.filter((business) => business.status === 'draft')
+        .sort((a, b) => String(b.updatedAt ?? b.createdAt).localeCompare(String(a.updatedAt ?? a.createdAt)))[0];
+      if (!draft || cancelled) return;
+      setBusinessDraftId(draft.businessId);
+      setName(String(draft.name ?? ''));
+      setCategoryId(draft.categoryId);
+      setBusinessType(draft.businessType ?? 'Tienda local');
+      setModality(draft.modality ?? 'Presencial y digital');
+      setShortDescription(draft.shortDescription ?? ''); setAbout(draft.about ?? '');
+      setEnabledSystems(normalizeEnabledSystems(draft.enabledSystems));
+      setLocation(draft.location ?? { countryCode: 'MX', countryName: 'México' });
+      setPhone(draft.phone ?? ''); setWhatsapp(draft.whatsapp ?? ''); setEmail(draft.email ?? '');
+      setWebsite(draft.website ?? ''); setInstagram(draft.socials?.instagram ?? ''); setFacebook(draft.socials?.facebook ?? ''); setTiktok(draft.socials?.tiktok ?? '');
+      setWeekdayHours(draft.schedule?.[0]?.hours ?? ''); setSaturdayHours(draft.schedule?.[1]?.hours ?? '');
+      setFeatures(draft.features ?? []); setProducts(draft.products ?? []); setServices(draft.services ?? []);
+      setCoverImage(draft.coverImage && typeof draft.coverImage === 'object' ? draft.coverImage as unknown as StoredImageReference : undefined);
+      const gallery = Array.isArray(draft.galleryImages) ? draft.galleryImages[0] : undefined;
+      setExtraImage(gallery && typeof gallery === 'object' ? gallery as unknown as StoredImageReference : undefined);
+      setDraftCreated(true); setStep(3);
+    }).catch((error: unknown) => {
+      if (!cancelled) showToast({ variant: 'danger', title: 'No se pudo recuperar el borrador', description: error instanceof Error ? error.message : 'Error de Firestore.' });
+    });
+    return () => { cancelled = true; };
+  }, [authReady, isAuthenticated, user.id, draftCreated, showToast]);
 
   const toggleFeature = (feat: string) => {
     setFeatures((prev) =>
@@ -134,7 +163,7 @@ const RegisterBusinessPage = () => {
         name: prodName.trim(),
         category: prodCategory.trim() || 'General',
         price: prodPrice.trim() || undefined,
-        description: prodDesc.trim() || 'Producto disponible en catálogo.',
+        description: prodDesc.trim(),
         available: true,
       },
     ]);
@@ -151,9 +180,9 @@ const RegisterBusinessPage = () => {
         id: `draft-s-${prev.length + 1}-${srvName.length}`,
         name: srvName.trim(),
         price: srvPrice.trim() || undefined,
-        description: srvDesc.trim() || 'Servicio disponible bajo solicitud.',
+        description: srvDesc.trim(),
         features: features.slice(0, 2),
-        requestInstructions: srvInstructions.trim() || 'Contactar al negocio.',
+        requestInstructions: srvInstructions.trim(),
       },
     ]);
     setSrvName('');
@@ -167,9 +196,11 @@ const RegisterBusinessPage = () => {
       if (!name.trim()) next.name = 'Ingresa el nombre comercial del negocio.';
       if (!shortDescription.trim())
         next.shortDescription = 'Escribe una descripción breve para la tarjeta.';
+      if (enabledSystems.length < 1 || enabledSystems.length > 2)
+        next.enabledSystems = 'Selecciona uno o dos sistemas para el negocio.';
     }
     if (currentStep === 2) {
-      if (!city.trim()) next.city = 'Indica la ciudad donde opera el negocio.';
+      if (!location.stateCode || !location.municipalityCode || !location.localityCode) next.city = 'Selecciona estado, municipio y localidad del negocio.';
       if (!phone.trim() && !email.trim()) {
         next.phone = 'Agrega al menos un teléfono o correo de contacto.';
       }
@@ -180,8 +211,32 @@ const RegisterBusinessPage = () => {
 
   const goNext = () => {
     if (!validateStep(step)) return;
+    if (step === 2) { void startBusinessDraft(); return; }
     setStep((prev) => Math.min(4, prev + 1));
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const startBusinessDraft = async () => {
+    if (!authReady) { showToast({ variant: 'info', title: 'Validando sesión', description: 'Espera a que termine la validación de Firebase.' }); return; }
+    if (!isAuthenticated || !user.id) { navigate('/login', { state: { from: '/registrar-negocio' } }); return; }
+    try {
+      const city = location.localityName ?? location.municipalityName ?? '';
+      const address = formatLocationAddress(location);
+      const fields = { name: name.trim(), categoryId, categoryLabel: getCategoryLabel(categoryId), city, state: location.stateName ?? '', zone: location.settlementName ?? '', address, location, enabledSystems, systemConfiguration: buildSystemConfiguration(enabledSystems), systemsConfigurationVersion: 1 };
+      await saveBusiness(user.id, businessDraftId, fields);
+      setDraftCreated(true); setStep(3); window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (cause) { showToast({ variant: 'danger', title: 'No se pudo guardar el borrador', description: cause instanceof Error ? cause.message : 'Error de Firestore.' }); }
+  };
+
+  const updateCoverReference = async (image?: StoredImageReference) => {
+    if (!user.id) throw new Error('Inicia sesión para administrar fotografías.');
+    if (draftCreated) await saveBusiness(user.id, businessDraftId, { coverImage: image ?? null });
+    setCoverImage(image);
+  };
+  const updateGalleryReference = async (image?: StoredImageReference) => {
+    if (!user.id) throw new Error('Inicia sesión para administrar fotografías.');
+    if (draftCreated) await saveBusiness(user.id, businessDraftId, { galleryImages: image ? [image] : [] });
+    setExtraImage(image);
   };
 
   const goPrev = () => {
@@ -190,38 +245,29 @@ const RegisterBusinessPage = () => {
   };
 
   const draftBusiness: DirectoryBusiness = {
-    id: `biz-local-${name.trim().toLowerCase().replace(/\s+/g, '-') || 'nuevo'}`,
-    name: name.trim() || 'Tu Negocio (Vista previa)',
+    id: businessDraftId,
+    name: name.trim(),
     categoryId,
     categoryLabel: getCategoryLabel(categoryId),
     businessType,
     modality,
-    city: city.trim() || 'Ciudad de ejemplo',
-    state: stateName.trim() || 'México',
-    zone: zone.trim() || 'Zona local',
-    address:
-      address.trim() ||
-      `${city.trim() || 'Ciudad'}, ${stateName.trim() || 'México'} (registro local de demostración)`,
-    featured: false,
-    isDemoData: true,
-    openNow: true,
-    phone: phone.trim() || '+52 00 0000 0000',
-    whatsapp: (whatsapp || phone).replace(/\D/g, '') || '520000000000',
-    email: email.trim() || 'contacto@ejemplo-demo.mx',
+    city: location.localityName ?? location.municipalityName ?? '',
+    state: location.stateName ?? '',
+    zone: location.settlementName ?? '',
+    address: formatLocationAddress(location),
+    location,
+    phone: phone.trim(),
+    whatsapp: (whatsapp || phone).replace(/\D/g, ''),
+    email: email.trim(),
     website: website.trim() || undefined,
     socials: {
       instagram: instagram.trim() || undefined,
       facebook: facebook.trim() || undefined,
       tiktok: tiktok.trim() || undefined,
     },
-    shortDescription:
-      shortDescription.trim() ||
-      'Descripción corta del establecimiento en el directorio.',
-    about:
-      about.trim() ||
-      shortDescription.trim() ||
-      'Información general del negocio registrada en el flujo demostrativo.',
-    features: features.length > 0 ? features : ['Atención directa'],
+    shortDescription: shortDescription.trim(),
+    about: about.trim(),
+    features,
     schedule: [
       { day: 'Lunes a Viernes', hours: weekdayHours },
       { day: 'Sábado', hours: saturdayHours },
@@ -229,23 +275,24 @@ const RegisterBusinessPage = () => {
     products,
     services,
     tags: [getCategoryLabel(categoryId), ...features.slice(0, 2)],
-    coverImage,
-    galleryImages: extraImage.trim() ? [extraImage.trim()] : [],
-    createdAt: '2026-11-29',
+    coverImage: coverImage?.publicUrl ?? '',
+    galleryImages: extraImage?.publicUrl ? [extraImage.publicUrl] : [],
+    createdAt: new Date().toISOString(),
   };
 
-  const handleConfirmSave = () => {
+  const handleConfirmSave = async () => {
+    if (!user.id || !draftCreated) { showToast({ variant: 'danger', title: 'Borrador no disponible', description: 'Inicia sesión y crea primero el borrador.' }); return; }
+    setSaving(true);
     const finalRecord: DirectoryBusiness = {
       ...draftBusiness,
-      id: `biz-${Date.now()}`,
     };
-    addBusiness(finalRecord);
-    showToast({
-      variant: 'success',
-      title: 'Ficha agregada en sesión local',
-      description: `${finalRecord.name} ya aparece en el directorio (sin envío a servidor).`,
-    });
-    navigate(`/negocio/${finalRecord.id}`);
+    try {
+      await saveBusiness(user.id, businessDraftId, { ...finalRecord, status: 'draft', enabledSystems, systemConfiguration: buildSystemConfiguration(enabledSystems), systemsConfigurationVersion: 1, coverImage: coverImage ?? null, galleryImages: extraImage ? [extraImage] : [] });
+      await refreshOwnedBusinesses();
+      showToast({ variant: 'success', title: 'Borrador guardado', description: 'El negocio se guardó en Firestore y sigue pendiente de publicación.' });
+      navigate('/app');
+    } catch (cause) { showToast({ variant: 'danger', title: 'No se pudo guardar el negocio', description: cause instanceof Error ? cause.message : 'Error de Firestore.' }); }
+    finally { setSaving(false); }
   };
 
   const fieldClass = 'h-11 rounded-xl px-3.5';
@@ -262,7 +309,7 @@ const RegisterBusinessPage = () => {
               <BrandLogo size="sm" />
             </Link>
             <Badge variant="neutral" className="hidden md:inline-flex shrink-0">
-              Alta de establecimiento (demo)
+              Registro de negocio
             </Badge>
           </div>
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
@@ -288,13 +335,13 @@ const RegisterBusinessPage = () => {
           <div className="space-y-1.5">
             <div className="flex items-center gap-2 text-xs font-semibold text-brand">
               <span>Registro en DigitalizandoMX</span>
-              <span className="text-ink-subtle font-normal md:hidden">· Catálogo demo</span>
+              <span className="text-ink-subtle font-normal md:hidden">· Catálogo DigitalizandoMX</span>
             </div>
             <h1 className="font-display text-2xl sm:text-3xl lg:text-[2rem] font-bold text-ink tracking-tight leading-tight">
               Registra tu negocio en DigitalizandoMX
             </h1>
             <p className="text-sm sm:text-base text-ink-muted max-w-3xl leading-relaxed">
-              Completa el perfil paso a paso y revisa cómo se verá antes de guardarlo en tu sesión local.
+              Completa el perfil paso a paso y guarda el avance en tu cuenta.
             </p>
           </div>
 
@@ -454,6 +501,8 @@ const RegisterBusinessPage = () => {
               rows={4}
               className={areaAboutClass}
             />
+            <SystemSelectionCards value={enabledSystems} onChange={setEnabledSystems} />
+            {errors.enabledSystems && <p className="text-sm text-danger" role="alert">{errors.enabledSystems}</p>}
           </Card>
         )}
 
@@ -469,39 +518,8 @@ const RegisterBusinessPage = () => {
               </span>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-              <Input
-                label="Ciudad *"
-                value={city}
-                onChange={(e) => setCity(e.target.value)}
-                placeholder="Ej. Puebla"
-                error={errors.city}
-                className={fieldClass}
-              />
-              <Input
-                label="Estado"
-                value={stateName}
-                onChange={(e) => setStateName(e.target.value)}
-                placeholder="Ej. Puebla"
-                className={fieldClass}
-              />
-              <Input
-                label="Colonia o zona"
-                value={zone}
-                onChange={(e) => setZone(e.target.value)}
-                placeholder="Ej. Centro Histórico"
-                className={fieldClass}
-                containerClassName="md:col-span-2 lg:col-span-1"
-              />
-            </div>
-
-            <Input
-              label="Dirección comercial o referencia"
-              value={address}
-              onChange={(e) => setAddress(e.target.value)}
-              placeholder="Calle, número y colonia (o cobertura digital)"
-              className={fieldClass}
-            />
+            <BusinessLocationFields value={location} onChange={setLocation} />
+            {errors.city && <p className="text-sm text-danger">{errors.city}</p>}
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
               <Input
@@ -591,42 +609,9 @@ const RegisterBusinessPage = () => {
                 </h2>
               </div>
 
-              <div className="space-y-2.5">
-                <span className="block text-xs font-medium text-ink">
-                  Elige una imagen de portada de ejemplo o pega una URL propia
-                </span>
-                <div className="flex flex-wrap gap-2.5">
-                  {SAMPLE_COVERS.map((sample) => (
-                    <button
-                      key={sample.label}
-                      type="button"
-                      onClick={() => setCoverImage(sample.url)}
-                      className={`px-3.5 py-2 rounded-xl border text-xs font-medium cursor-pointer transition-colors ${
-                        coverImage === sample.url
-                          ? 'bg-primary text-primary-fg border-primary'
-                          : 'bg-canvas text-ink-muted border-border hover:border-border-strong'
-                      }`}
-                    >
-                      {sample.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                <Input
-                  label="URL fotografía principal"
-                  value={coverImage}
-                  onChange={(e) => setCoverImage(e.target.value)}
-                  className={fieldClass}
-                />
-                <Input
-                  label="URL fotografía adicional (opcional)"
-                  value={extraImage}
-                  onChange={(e) => setExtraImage(e.target.value)}
-                  placeholder="https://..."
-                  className={fieldClass}
-                />
+                <ImageUpload label="Fotografía principal / portada" businessId={businessDraftId} imageType="cover" value={coverImage} onChange={updateCoverReference} />
+                <ImageUpload label="Fotografía adicional (opcional)" businessId={businessDraftId} imageType="gallery" value={extraImage} onChange={updateGalleryReference} />
               </div>
 
               <div className="space-y-2.5">
@@ -799,8 +784,8 @@ const RegisterBusinessPage = () => {
         {/* Step 4: Full Preview Before Saving */}
         {step === 4 && (
           <div className="space-y-6 w-full">
-            <Alert variant="warning" title="Vista previa local (sin servidor conectado)">
-              Revisa cómo lucirá tu tarjeta en el directorio y tu ficha completa. Al confirmar, el establecimiento se guardará únicamente en la memoria de esta sesión para fines demostrativos.
+            <Alert variant="info" title="Vista previa del borrador">
+              Revisa la tarjeta y la ficha antes de guardar. El negocio permanecerá como borrador hasta que se complete su publicación.
             </Alert>
 
             <div className="grid lg:grid-cols-12 gap-6 items-start">
@@ -866,8 +851,9 @@ const RegisterBusinessPage = () => {
               className="w-full sm:w-auto h-11 px-7 rounded-xl"
               leftIcon={<Check className="w-4 h-4" />}
               onClick={handleConfirmSave}
+              isLoading={saving}
             >
-              Guardar ficha en sesión demo
+              Guardar borrador en Firestore
             </Button>
           )}
         </div>

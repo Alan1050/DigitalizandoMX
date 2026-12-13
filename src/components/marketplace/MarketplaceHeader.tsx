@@ -21,6 +21,7 @@ import {
   Dropdown,
   MobileNavDrawer,
   ThemeSelector,
+  useToast,
 } from '../ui';
 import { useApp } from '../../store/AppContext';
 import { cn } from '../../utils/cn';
@@ -44,10 +45,11 @@ export function MarketplaceHeader({
 }: MarketplaceHeaderProps) {
   const navigate = useNavigate();
   const location = useLocation();
+  const { showToast } = useToast();
   const {
     user,
     isAuthenticated,
-    logoutDemo,
+    logoutUser,
     businesses,
     favoriteBusinessIds,
     cartTotalItems,
@@ -239,7 +241,9 @@ export function MarketplaceHeader({
                 type="button"
                 onClick={() => {
                   closeMenu();
-                  logoutDemo();
+                  void logoutUser().then(() => navigate('/login', { replace: true })).catch(() => {
+                    showToast({ title: 'No se pudo cerrar la sesión', description: 'Comprueba tu conexión e inténtalo de nuevo.', variant: 'danger' });
+                  });
                 }}
                 className={cn(
                   itemClass,

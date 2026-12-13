@@ -1,0 +1,238 @@
+.pos-product-print-backdrop,
+.pos-product-print-dialog,
+.pos-product-print-portal {
+  box-sizing: border-box;
+}
+
+.pos-product-print-portal {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  color: #f8f9ff;
+  font-family: Poppins, sans-serif;
+}
+
+.pos-product-print-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgb(5 8 25 / 72%);
+  backdrop-filter: blur(3px);
+}
+
+.pos-product-print-dialog {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 70rem);
+  max-height: min(92vh, 58rem);
+  overflow: hidden;
+  border: 1px solid rgb(255 255 255 / 12%);
+  border-radius: 1.1rem;
+  background: #111735;
+  box-shadow: 0 24px 80px rgb(0 0 0 / 40%);
+}
+
+.pos-product-print-header,
+.pos-product-print-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1rem 1.25rem;
+}
+
+.pos-product-print-header {
+  border-bottom: 1px solid rgb(255 255 255 / 10%);
+}
+
+.pos-product-print-header h2 {
+  margin: 0;
+  color: #fff;
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+
+.pos-product-print-header p,
+.pos-product-print-hint {
+  margin: .25rem 0 0;
+  color: #b9c0da;
+  font-size: .78rem;
+}
+
+.pos-product-print-close {
+  display: grid;
+  width: 2.25rem;
+  height: 2.25rem;
+  place-items: center;
+  flex: none;
+  border: 0;
+  border-radius: .65rem;
+  background: transparent;
+  color: #d9def2;
+  cursor: pointer;
+}
+
+.pos-product-print-close:hover { background: rgb(255 255 255 / 9%); }
+.pos-product-print-close:focus-visible,
+.pos-product-print-dialog button:focus-visible,
+.pos-product-print-dialog input:focus-visible,
+.pos-product-print-dialog select:focus-visible { outline: 2px solid #00d4ff; outline-offset: 2px; }
+
+.pos-product-print-controls {
+  padding: 1rem 1.25rem .75rem;
+  border-bottom: 1px solid rgb(255 255 255 / 9%);
+}
+
+.pos-product-print-search {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  min-height: 2.6rem;
+  padding: 0 .75rem;
+  border: 1px solid #394264;
+  border-radius: .65rem;
+  background: #0b1028;
+  color: #aeb7d4;
+}
+
+.pos-product-print-search input {
+  width: 100%;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: #fff;
+  font: inherit;
+  font-size: .85rem;
+}
+
+.pos-product-print-control-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .75rem;
+  margin-top: .75rem;
+}
+
+.pos-product-print-control-grid label {
+  display: grid;
+  gap: .35rem;
+  color: #c6cbe0;
+  font-size: .72rem;
+  font-weight: 600;
+}
+
+.pos-product-print-control-grid select {
+  width: 100%;
+  min-height: 2.45rem;
+  padding: 0 .65rem;
+  border: 1px solid #394264;
+  border-radius: .6rem;
+  background: #0b1028;
+  color: #fff;
+  font: inherit;
+  font-size: .8rem;
+}
+
+.pos-product-print-selection-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .75rem 1rem;
+  margin-top: .85rem;
+  color: #c6cbe0;
+  font-size: .75rem;
+}
+
+.pos-product-print-check { display: inline-flex; align-items: center; gap: .45rem; }
+.pos-product-print-check input { accent-color: #6a00ff; }
+.pos-product-print-text-button { padding: 0; border: 0; background: transparent; color: #70e5ff; font: inherit; font-weight: 600; cursor: pointer; }
+.pos-product-print-text-button:disabled { opacity: .45; cursor: not-allowed; }
+.pos-product-print-hint { margin-top: .45rem; }
+.pos-product-print-product-picker { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .15rem .75rem; max-height: 8.5rem; margin-top: .6rem; overflow: auto; padding: .35rem .1rem; }
+.pos-product-print-product-option { display: grid; grid-template-columns: auto minmax(3.5rem, auto) minmax(0, 1fr); align-items: center; gap: .45rem; min-width: 0; color: #e2e6f4; font-size: .72rem; cursor: pointer; }
+.pos-product-print-product-option input { accent-color: #6a00ff; }
+.pos-product-print-option-sku { overflow: hidden; color: #aeb7d4; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; text-overflow: ellipsis; white-space: nowrap; }
+.pos-product-print-option-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.pos-product-print-preview-wrap {
+  min-height: 0;
+  overflow: auto;
+  padding: 1.25rem;
+  background: #080d22;
+}
+
+.pos-product-print-sheet {
+  width: min(100%, 8.5in);
+  min-height: 6in;
+  margin: 0 auto;
+  padding: .55in;
+  background: #fff;
+  color: #172033;
+  box-shadow: 0 5px 25px rgb(0 0 0 / 28%);
+  font-family: Poppins, sans-serif;
+}
+
+.pos-product-print-sheet[data-paper="a4"] { width: min(100%, 210mm); page: pos-product-a4; }
+
+.pos-product-print-document-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-bottom: .2in;
+  border-bottom: 2px solid #6a00ff;
+}
+
+.pos-product-print-document-heading h1 { margin: 0; color: #0b0f2b; font-size: 18pt; line-height: 1.2; font-weight: 700; }
+.pos-product-print-document-heading p { margin: .2rem 0 0; color: #586078; font-size: 10pt; }
+.pos-product-print-document-heading time { color: #586078; font-size: 8pt; text-align: right; }
+
+.pos-product-print-sheet table { width: 100%; margin-top: .25in; border-collapse: collapse; font-size: 9pt; }
+.pos-product-print-sheet th { padding: .09in .08in; border-bottom: 1px solid #aab0c0; color: #424a60; font-size: 8pt; font-weight: 600; text-align: left; }
+.pos-product-print-sheet td { padding: .1in .08in; border-bottom: 1px solid #e0e3eb; vertical-align: top; }
+.pos-product-print-sheet tbody tr:nth-child(even) { background: #f6f7fa; }
+.pos-product-print-sheet .pos-product-print-sku { color: #414b66; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.pos-product-print-sheet .pos-product-print-price,
+.pos-product-print-sheet .pos-product-print-stock { text-align: right; white-space: nowrap; }
+.pos-product-print-empty { padding: 1.25rem 0; color: #586078; font-size: 10pt; }
+.pos-product-print-sheet > footer { margin-top: .2in; color: #586078; font-size: 8pt; text-align: right; }
+
+.pos-product-print-actions { justify-content: flex-end; border-top: 1px solid rgb(255 255 255 / 10%); }
+.pos-product-print-actions button { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-height: 2.6rem; padding: 0 1rem; border-radius: .65rem; font: inherit; font-size: .82rem; font-weight: 600; cursor: pointer; }
+.pos-product-print-secondary { border: 1px solid #414b6c; background: transparent; color: #e1e5f4; }
+.pos-product-print-primary { border: 1px solid #6a00ff; background: #6a00ff; color: #fff; }
+.pos-product-print-primary:disabled { opacity: .5; cursor: not-allowed; }
+
+@page { size: letter; margin: 12mm; }
+@page pos-product-a4 { size: A4; margin: 12mm; }
+
+@media (max-width: 640px) {
+  .pos-product-print-portal { padding: 0; }
+  .pos-product-print-dialog { width: 100%; max-height: 100%; height: 100%; border-radius: 0; }
+  .pos-product-print-header, .pos-product-print-controls, .pos-product-print-actions { padding-right: 1rem; padding-left: 1rem; }
+  .pos-product-print-control-grid { grid-template-columns: 1fr 1fr; }
+  .pos-product-print-control-grid label:last-child { grid-column: 1 / -1; }
+  .pos-product-print-product-picker { grid-template-columns: 1fr; }
+  .pos-product-print-preview-wrap { padding: .75rem; }
+  .pos-product-print-sheet { min-width: 540px; padding: .3in; }
+  .pos-product-print-actions { flex-wrap: wrap; }
+  .pos-product-print-actions button { flex: 1; }
+}
+
+@media print {
+  body > *:not(.pos-product-print-portal) { display: none !important; }
+  .pos-product-print-portal { position: static; display: block; padding: 0; color: #111; }
+  .pos-product-print-backdrop,
+  .pos-product-print-header,
+  .pos-product-print-controls,
+  .pos-product-print-actions { display: none !important; }
+  .pos-product-print-dialog { display: block; width: auto; max-height: none; overflow: visible; border: 0; border-radius: 0; background: #fff; box-shadow: none; }
+  .pos-product-print-preview-wrap { overflow: visible; padding: 0; background: #fff; }
+  .pos-product-print-sheet { width: auto !important; min-height: 0; margin: 0; padding: 0; box-shadow: none; color: #111; }
+  .pos-product-print-sheet[data-paper="letter"] { page: auto; }
+  .pos-product-print-sheet[data-paper="a4"] { page: pos-product-a4; }
+  .pos-product-print-sheet tbody tr:nth-child(even) { background: transparent; }
+  .pos-product-print-sheet tr { break-inside: avoid; }
+}
