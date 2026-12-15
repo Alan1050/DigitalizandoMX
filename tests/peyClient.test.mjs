@@ -16,6 +16,49 @@ test('crea QR con el contrato oficial y autorización solo en el servidor', asyn
   assert.deepEqual(result, { id: 'qr-test', qrString: 'pey-qr-payload' });
 });
 
+test("crea una notificación CoDi Push con el contrato oficial de Pey", async () => {
+  let observed;
+
+  const client = new PeyClient(
+    "private-test-key",
+    async (url, init) => {
+      observed = { url: String(url), init };
+
+      return Response.json({
+        transactionId: "transaction-test-123",
+        codiId: "12345678901234567890",
+      });
+    },
+    "https://pey.test",
+  );
+
+  const input = {
+    amount: 20,
+    phoneNumber: "3111234567",
+    concept: "Pedido DigitalizandoMX",
+    expiration: 600,
+    numRef: "123456",
+    bankAccountId: "bank-test",
+    metadata: {
+      digitalizandoPaymentId: "payment-test",
+      businessId: "business-test",
+    },
+  };
+
+  const result = await client.createCodiPush(input);
+
+  assert.equal(observed.url, "https://pey.test/codi/pn");
+  assert.equal(observed.init.method, "POST");
+  assert.equal(observed.init.headers.Authorization, "Bearer private-test-key");
+
+  assert.deepEqual(JSON.parse(observed.init.body), input);
+
+  assert.deepEqual(result, {
+    transactionId: "transaction-test-123",
+    codiId: "12345678901234567890",
+  });
+});
+
 test('usa las rutas oficiales de cuenta y transacciones CoDi', async () => {
   const paths = [];
   const client = new PeyClient('test-key', async (url) => { paths.push(String(url)); return Response.json({ id: 'test', codiStatus: 'ACTIVE' }); }, 'https://pey.test');
