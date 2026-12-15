@@ -158,6 +158,33 @@ export class FirestoreAdmin {
     if (response.status === 400 && missingCompositeIndex) {
       throw new FirestoreAdminError('FIRESTORE_INDEX_REQUIRED', 'Firestore requiere un índice compuesto para esta consulta. Revisa firestore.indexes.json y los índices del proyecto.', 503, providerCode, providerMessage);
     }
+    if (providerCode === 'ALREADY_EXISTS') {
+      throw new FirestoreAdminError(
+        'FIRESTORE_DOCUMENT_ALREADY_EXISTS',
+        'El documento ya existe y no puede reservarse nuevamente.',
+        409,
+        providerCode,
+        providerMessage,
+      );
+    }
+    if (providerCode === 'FAILED_PRECONDITION') {
+      throw new FirestoreAdminError(
+        'FIRESTORE_PRECONDITION_FAILED',
+        'Firestore rechazó una condición previa de escritura.',
+        409,
+        providerCode,
+        providerMessage,
+      );
+    }
+    if (providerCode === 'ABORTED') {
+      throw new FirestoreAdminError(
+        'FIRESTORE_CONCURRENT_MODIFICATION',
+        'Firestore detectó una operación concurrente.',
+        409,
+        providerCode,
+        providerMessage,
+      );
+    }
     if (response.status === 400) {
       throw new FirestoreAdminError('FIRESTORE_INVALID_QUERY', `Firestore rechazó la consulta de ${operation} (HTTP 400)${providerMessage ? `: ${safeProviderMessage(providerMessage)}` : '.'}`, 503, providerCode, providerMessage);
     }

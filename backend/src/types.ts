@@ -36,6 +36,11 @@ export interface Env {
   /** Pey bank account ULID reserved exclusively for test payments. Not a CLABE or API key ID. */
   PEY_TEST_BANK_ACCOUNT_ID?: string;
 
+  /** Internal MVP test gate for explicitly authorized businesses and payment flows. */
+  PEY_MVP_TEST_ENABLED?: string;
+  PEY_MVP_TEST_PROVIDER_APPROVED?: string;
+  PEY_MVP_TEST_ALLOWED_BUSINESSES_JSON?: string;
+
   MEDIA_BUCKET: R2Bucket;
 }
 

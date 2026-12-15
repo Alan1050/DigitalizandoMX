@@ -118,3 +118,112 @@ test('FirestoreAdmin reads documents inside transactions through batchGet JSON b
     assert.equal(result.stock, 4);
   } finally { globalThis.fetch = previousFetch; }
 });
+
+// Verifica el manejo de errores HTTP de Firestore usando únicamente mocks.
+async function assertFirestoreHttpError(response, expected) {
+  const previousFetch = globalThis.fetch;
+
+  globalThis.fetch = async () => response;
+
+  try {
+    const store = new FirestoreAdmin({
+      APP_ENV: 'development',
+      FIREBASE_PROJECT_ID: 'demo-digitalizandomx',
+      FIRESTORE_EMULATOR_HOST: '127.0.0.1:8080',
+      CORS_ALLOWED_ORIGINS: '',
+      MEDIA_BUCKET: {},
+    });
+
+    await assert.rejects(
+      store.get('businesses', 'shop-a'),
+      (error) => {
+        assert.equal(error.code, expected.code);
+        assert.equal(error.status, expected.status);
+        assert.equal(error.providerCode, expected.providerCode);
+        return true;
+      },
+    );
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+}
+
+test('FirestoreAdmin detects an existing document reservation', async () => {
+  await assertFirestoreHttpError(
+    Response.json(
+      {
+        error: {
+          code: 409,
+          status: 'ALREADY_EXISTS',
+          message: 'Document already exists.',
+        },
+      },
+      { status: 409 },
+    ),
+    {
+      code: 'FIRESTORE_DOCUMENT_ALREADY_EXISTS',
+      status: 409,
+      providerCode: 'ALREADY_EXISTS',
+    },
+  );
+});
+
+test('FirestoreAdmin detects a failed write precondition', async () => {
+  await assertFirestoreHttpError(
+    Response.json(
+      {
+        error: {
+          code: 400,
+          status: 'FAILED_PRECONDITION',
+          message: 'The write precondition was not met.',
+        },
+      },
+      { status: 400 },
+    ),
+    {
+      code: 'FIRESTORE_PRECONDITION_FAILED',
+      status: 409,
+      providerCode: 'FAILED_PRECONDITION',
+    },
+  );
+});
+
+test('FirestoreAdmin detects concurrent transaction conflicts', async () => {
+  await assertFirestoreHttpError(
+    Response.json(
+      {
+        error: {
+          code: 409,
+          status: 'ABORTED',
+          message: 'Transaction was aborted.',
+        },
+      },
+      { status: 409 },
+    ),
+    {
+      code: 'FIRESTORE_CONCURRENT_MODIFICATION',
+      status: 409,
+      providerCode: 'ABORTED',
+    },
+  );
+});
+
+test('FirestoreAdmin preserves composite index error classification', async () => {
+  await assertFirestoreHttpError(
+    Response.json(
+      {
+        error: {
+          code: 400,
+          status: 'FAILED_PRECONDITION',
+          message: 'The query requires an index.',
+        },
+      },
+      { status: 400 },
+    ),
+    {
+      code: 'FIRESTORE_INDEX_REQUIRED',
+      status: 503,
+      providerCode: 'FAILED_PRECONDITION',
+    },
+  );
+});

@@ -77,6 +77,7 @@ function harness({
   pushTransactionStatus = "PAID",
   pushTransactionFailures = 0,
   peyTestMode = false,
+  singleTestMode = false,
   peyTestBankAccountId = "bank-1",
 } = {}) {
   const { privateKey } = generateKeyPairSync("rsa", {
@@ -194,6 +195,10 @@ function harness({
   let firestoreUnavailableAfterQr = failAllPostQrCommits;
   let qrBody;
   let txNumber = 0;
+  const documentVersions = new Map(
+    [...docs.keys()].map((key) => [key, 1]),
+  );
+  const transactionReadVersions = new Map();
   let pushCalls = 0;
   let pushBody;
   let pushTransactionFailuresRemaining = pushTransactionFailures;
@@ -362,12 +367,14 @@ function harness({
     ).replace(/^\//, "");
 
     if (path === ":beginTransaction") {
-      return Response.json({
-        transaction: `tx-${++txNumber}`,
-      });
+      const transaction = `tx-${++txNumber}`;
+      transactionReadVersions.set(transaction, new Map());
+      return Response.json({ transaction });
     }
 
     if (path === ":rollback") {
+      const body = JSON.parse(String(init.body));
+      transactionReadVersions.delete(body.transaction);
       return Response.json({});
     }
 
@@ -396,12 +403,24 @@ function harness({
 
     if (path === ":batchGet") {
       const body = JSON.parse(String(init.body));
+      const readVersions = transactionReadVersions.get(body.transaction);
+
+      if (!readVersions) {
+        throw new Error("Unknown transaction in test Firestore batchGet.");
+      }
 
       const rows = body.documents.map((name) => {
         const resourcePrefix =
           "projects/pey-test/databases/(default)/documents/";
         const documentPath = name.slice(resourcePrefix.length);
         const entry = docs.get(documentPath);
+
+        if (!readVersions.has(documentPath)) {
+          readVersions.set(
+            documentPath,
+            documentVersions.get(documentPath) ?? 0,
+          );
+        }
 
         return entry
           ? { found: { name, fields: fields(entry) } }
@@ -447,8 +466,83 @@ function harness({
         );
       }
 
+      const prefix = "projects/pey-test/databases/(default)/documents/";
+
+      // Reject a transaction if any document it read changed before commit.
+      const transactionId = body.transaction;
+      const readVersions = transactionId
+        ? transactionReadVersions.get(transactionId)
+        : undefined;
+
+      if (transactionId && !readVersions) {
+        throw new Error("Unknown transaction in test Firestore commit.");
+      }
+
+      if (readVersions) {
+        for (const [documentPath, expectedVersion] of readVersions) {
+          const currentVersion = documentVersions.get(documentPath) ?? 0;
+
+          if (currentVersion !== expectedVersion) {
+            transactionReadVersions.delete(transactionId);
+            return Response.json(
+              {
+                error: {
+                  code: 409,
+                  status: "ABORTED",
+                  message: "A document read by this transaction changed.",
+                },
+              },
+              { status: 409 },
+            );
+          }
+        }
+      }
+
+      // Validate every write precondition before applying any write.
+      // This keeps the mock commit atomic when a single-use claim
+      // is already reserved by another operation.
       for (const write of body.writes) {
-        const prefix = "projects/pey-test/databases/(default)/documents/";
+        const documentName = write.update?.name;
+
+        if (
+          typeof documentName !== "string" ||
+          !documentName.startsWith(prefix)
+        ) {
+          throw new Error("Invalid Firestore document name in test harness.");
+        }
+
+        const [collection, id] = documentName
+          .slice(prefix.length)
+          .split("/");
+
+        const precondition = write.currentDocument;
+
+        if (!precondition) continue;
+
+        if (typeof precondition.exists === "boolean") {
+          const exists = docs.has(`${collection}/${id}`);
+
+          if (exists !== precondition.exists) {
+            return Response.json(
+              {
+                error: {
+                  code: 400,
+                  status: "FAILED_PRECONDITION",
+                  message: "The document existence precondition failed.",
+                },
+              },
+              { status: 400 },
+            );
+          }
+        } else {
+          throw new Error(
+            "Test Firestore harness does not support this precondition.",
+          );
+        }
+      }
+
+      // Only apply writes after every precondition has passed.
+      for (const write of body.writes) {
         const [collection, id] = write.update.name
           .slice(prefix.length)
           .split("/");
@@ -465,7 +559,16 @@ function harness({
           }
         }
 
-        docs.set(`${collection}/${id}`, next);
+        const documentPath = `${collection}/${id}`;
+        docs.set(documentPath, next);
+        documentVersions.set(
+          documentPath,
+          (documentVersions.get(documentPath) ?? 0) + 1,
+        );
+      }
+
+      if (transactionId) {
+        transactionReadVersions.delete(transactionId);
       }
 
       return Response.json({ writeResults: [] });
@@ -492,10 +595,20 @@ function harness({
       PEY_API_KEY: "test-only-key",
       PEY_API_KEY_ID: "key-id",
       PEY_WEBHOOK_SECRET: `whsec_${Buffer.from("test-only-webhook-secret").toString("base64")}`,
-      PEY_ENABLED: "true",
-      PEY_TEST_MODE: peyTestMode ? "true" : "false",
+      PEY_ENABLED: singleTestMode ? "false" : "true",
+      PEY_TEST_MODE: (peyTestMode || singleTestMode) ? "true" : "false",
       PEY_TEST_BANK_ACCOUNT_ID: peyTestBankAccountId,
-      PEY_PLATFORM_MERCHANT_ACCOUNTS_APPROVED: "true",
+      PEY_MVP_TEST_ENABLED: singleTestMode ? "true" : "false",
+      PEY_MVP_TEST_PROVIDER_APPROVED: singleTestMode ? "true" : "false",
+      PEY_MVP_TEST_ALLOWED_BUSINESSES_JSON: singleTestMode
+        ? JSON.stringify([{ businessId: "biz-a", ownerId }])
+        : "",
+      PEY_PLATFORM_MERCHANT_ACCOUNTS_APPROVED: singleTestMode ? "false" : "true",
+      PEY_SINGLE_TEST_ENABLED: singleTestMode ? "true" : "false",
+      PEY_SINGLE_TEST_PROVIDER_APPROVED: singleTestMode ? "true" : "false",
+      PEY_TEST_ALLOWED_BUSINESS_ID: singleTestMode ? "biz-a" : "",
+      PEY_TEST_ALLOWED_OWNER_UID: singleTestMode ? ownerId : "",
+      PEY_TEST_ALLOWED_FLOW: singleTestMode ? "pey_qr" : "",
     },
     docs,
     get peyCalls() {
@@ -1837,7 +1950,7 @@ test("un webhook firmado se concilia contra la transacción consultada y duplica
 
 test("pago QR de prueba confirmado registra el centavo, libera la reserva y no crea una venta", async () => {
   const db = harness({
-    peyTestMode: true,
+    singleTestMode: true,
     transactionAmount: 0.01,
   });
 
@@ -1930,7 +2043,7 @@ test("pago QR de prueba confirmado registra el centavo, libera la reserva y no c
 test("pago CoDi Push de prueba confirmado registra el centavo, libera la reserva y no crea una venta", async () => {
   const db = harness({
     codiPushEnabled: true,
-    peyTestMode: true,
+    singleTestMode: true,
     pushTransactionAmount: 0.01,
   });
 
@@ -2324,7 +2437,7 @@ test("conciliación con referencia persistida registra intentos antes de consult
 test("conciliación manual CoDi Push consulta la transacción existente y no recrea la notificación", async () => {
   const db = harness({
     codiPushEnabled: true,
-    peyTestMode: true,
+    singleTestMode: true,
     pushTransactionAmount: 0.01,
   });
 
@@ -2409,7 +2522,7 @@ test("conciliación manual CoDi Push consulta la transacción existente y no rec
 test("conciliación CoDi Push pendiente conserva el pago y la reserva de inventario", async () => {
   const db = harness({
     codiPushEnabled: true,
-    peyTestMode: true,
+    singleTestMode: true,
     pushTransactionAmount: 0.01,
     pushTransactionStatus: "PENDING",
   });
@@ -2479,7 +2592,7 @@ test("conciliación CoDi Push pendiente conserva el pago y la reserva de inventa
 test("conciliación CoDi Push recupera un error temporal de Pey sin recrear la notificación", async () => {
   const db = harness({
     codiPushEnabled: true,
-    peyTestMode: true,
+    singleTestMode: true,
     pushTransactionAmount: 0.01,
     pushTransactionFailures: 1,
   });
@@ -2967,7 +3080,7 @@ test("registro de cuentas y links quedan cerrados por los bloqueos operativos", 
 
 
 test("modo de prueba QR solicita exactamente 0.01 MXN y conserva el importe original", async () => {
-  const db = harness({ peyTestMode: true });
+  const db = harness({ singleTestMode: true });
 
   try {
     const response = await peyPayments(
@@ -2995,7 +3108,7 @@ test("modo de prueba QR solicita exactamente 0.01 MXN y conserva el importe orig
 
 test("modo de prueba Push solicita exactamente 0.01 MXN y conserva el importe original", async () => {
   const db = harness({
-    peyTestMode: true,
+    singleTestMode: true,
     codiPushEnabled: true,
   });
 
@@ -3025,7 +3138,7 @@ test("modo de prueba Push solicita exactamente 0.01 MXN y conserva el importe or
 
 test("modo de prueba QR bloquea una cuenta bancaria diferente", async () => {
   const db = harness({
-    peyTestMode: true,
+    singleTestMode: true,
     peyTestBankAccountId: "bank-2",
   });
 
@@ -3051,7 +3164,7 @@ test("modo de prueba QR bloquea una cuenta bancaria diferente", async () => {
 
 test("modo de prueba Push bloquea una cuenta bancaria diferente", async () => {
   const db = harness({
-    peyTestMode: true,
+    singleTestMode: true,
     peyTestBankAccountId: "bank-2",
     codiPushEnabled: true,
   });

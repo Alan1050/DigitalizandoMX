@@ -1,6 +1,9 @@
 // peyPayments.ts
 import type { AuthClaims, Env } from "../types.ts";
-import { FirestoreAdmin } from "../services/firestoreAdmin.ts";
+import {
+  FirestoreAdmin,
+  FirestoreAdminError,
+} from "../services/firestoreAdmin.ts";
 import {
   calculateSale,
   normalizeSaleLines,
@@ -254,6 +257,67 @@ function peyTestBankAccountMatches(
     linkedBankAccountId &&
     configuredBankAccountId === linkedBankAccountId,
   );
+}
+
+type PeyMvpTestFlow = "pey_qr" | "pey_push";
+
+function peyMvpTestAuthorized(
+  env: Env,
+  businessId: string,
+  ownerId: string,
+  flow: PeyMvpTestFlow,
+): boolean {
+  if (
+    env.PEY_MVP_TEST_ENABLED !== "true" ||
+    env.PEY_MVP_TEST_PROVIDER_APPROVED !== "true" ||
+    env.PEY_ENABLED !== "false" ||
+    env.PEY_PLATFORM_MERCHANT_ACCOUNTS_APPROVED !== "false" ||
+    env.PEY_TEST_MODE !== "true" ||
+    (flow !== "pey_qr" && flow !== "pey_push") ||
+    !isId(businessId) ||
+    !clean(ownerId, 128) ||
+    !env.PEY_API_KEY ||
+    !env.PEY_API_KEY_ID ||
+    !env.PEY_WEBHOOK_SECRET ||
+    !clean(env.PEY_TEST_BANK_ACCOUNT_ID, 100)
+  ) {
+    return false;
+  }
+
+  let allowedBusinesses: unknown;
+
+  try {
+    allowedBusinesses = JSON.parse(
+      clean(env.PEY_MVP_TEST_ALLOWED_BUSINESSES_JSON, 4096),
+    );
+  } catch {
+    return false;
+  }
+
+  if (
+    !Array.isArray(allowedBusinesses) ||
+    allowedBusinesses.length < 1 ||
+    allowedBusinesses.length > 3
+  ) {
+    return false;
+  }
+
+  return allowedBusinesses.some((entry: unknown) => {
+    if (
+      !entry ||
+      typeof entry !== "object" ||
+      Array.isArray(entry)
+    ) {
+      return false;
+    }
+
+    const business = entry as Record<string, unknown>;
+
+    return (
+      clean(business.businessId, 150) === businessId &&
+      clean(business.ownerId, 128) === ownerId
+    );
+  });
 }
 
 function hasLocalConsent(account?: Record<string, unknown>) {
@@ -864,16 +928,74 @@ const enabledMethods = {
 function routeError(cause: unknown) {
   if (cause instanceof PosError)
     return fail(cause.status, cause.code, cause.message);
+
+  if (cause instanceof FirestoreAdminError) {
+    return fail(
+      cause.status === 409 ? 409 : 503,
+      cause.code,
+      cause.status === 409
+        ? "La operación entra en conflicto con un cambio previo. Consulta su estado antes de continuar."
+        : "No fue posible completar la operación de forma segura en Firestore.",
+    );
+  }
+
   if (cause instanceof PeyApiError)
     return fail(
       cause.status,
       cause.providerCode,
       "Pey no pudo completar la operación. Revisa el estado antes de reintentar.",
     );
+
   return fail(
     503,
     "PAYMENT_SERVICE_ERROR",
     "No fue posible procesar la operación de pago.",
+  );
+}
+
+const PEY_MVP_MAX_OPERATIONS = 200;
+
+async function reservePeyMvpOperation(
+  store: FirestoreAdmin,
+  transaction: string,
+  createdAt: string,
+): Promise<Record<string, unknown>> {
+  const current = await store.get("peyMvpUsage", "global", transaction);
+  const currentCount: unknown = current?.operationCount ?? 0;
+
+  if (
+    typeof currentCount !== "number" ||
+    !Number.isSafeInteger(currentCount) ||
+    currentCount < 0 ||
+    currentCount > PEY_MVP_MAX_OPERATIONS ||
+    (current && current.maxOperations !== PEY_MVP_MAX_OPERATIONS)
+  ) {
+    throw new PosError(
+      503,
+      "PEY_MVP_COUNTER_INVALID",
+      "No fue posible validar el límite operativo del entorno de pruebas.",
+    );
+  }
+
+  if (currentCount >= PEY_MVP_MAX_OPERATIONS) {
+    throw new PosError(
+      429,
+      "PEY_MVP_OPERATION_LIMIT_REACHED",
+      "Se alcanzó el límite operativo del entorno de pruebas.",
+    );
+  }
+
+  return store.writeDocument(
+    "peyMvpUsage",
+    "global",
+    {
+      operationCount: currentCount + 1,
+      maxOperations: PEY_MVP_MAX_OPERATIONS,
+      createdAt: current?.createdAt ?? createdAt,
+      updatedAt: createdAt,
+    },
+    { exists: current !== undefined },
+    ["operationCount", "maxOperations", "createdAt", "updatedAt"],
   );
 }
 
@@ -885,11 +1007,18 @@ async function createQrPayment(
 ) {
   const store = new FirestoreAdmin(env);
   try {
-    if (!peyOperationsEnabled(env))
+    const singleTestAuthorized = peyMvpTestAuthorized(
+      env,
+      businessId,
+      claims.sub,
+      "pey_qr",
+    );
+
+    if (!peyOperationsEnabled(env) && !singleTestAuthorized)
       return fail(
         503,
         "PEY_OPERATIONS_DISABLED",
-        "Los cobros CoDi están deshabilitados hasta verificar configuración y cumplimiento del modelo multi-comercio.",
+        "Los cobros CoDi están deshabilitados y la prueba individual no está autorizada.",
       );
     if (!isId(businessId))
       throw new PosError(
@@ -922,7 +1051,7 @@ async function createQrPayment(
         "El negocio no tiene una cuenta Pey activa y habilitada para cobros CoDi.",
       );
     }
-    if (peyTestModeEnabled(env) && !peyTestBankAccountMatches(env, account)) {
+    if (singleTestAuthorized && !peyTestBankAccountMatches(env, account)) {
       return fail(
         503,
         "PEY_TEST_BANK_ACCOUNT_MISMATCH",
@@ -1019,7 +1148,7 @@ async function createQrPayment(
       };
     });
     const totals = calculateSale(priced, discountPercent);
-    const testMode = peyTestModeEnabled(env);
+    const testMode = singleTestAuthorized;
     const chargeAmount = testMode ? 0.01 : totals.total;
     // Do not rely solely on an old ACTIVE status cached in Firestore. Pey's GET
     // response includes bank data; only compare the expected identifiers/name
@@ -1225,6 +1354,10 @@ async function createQrPayment(
           "La solicitud ya existe; consulta su estado.",
         );
       }
+      const mvpUsageWrite = singleTestAuthorized
+        ? await reservePeyMvpOperation(store, transaction, createdAt)
+        : undefined;
+
       const freshProducts = await Promise.all(
         requested.map((line) =>
           store.get("products", line.productId, transaction),
@@ -1270,6 +1403,7 @@ async function createQrPayment(
           );
       }
       const writes: Record<string, unknown>[] = [
+        ...(mvpUsageWrite ? [mvpUsageWrite] : []),
         store.writeDocument(PAYMENTS, paymentId, payment, { exists: false }),
         store.writeDocument(INVENTORY_RESERVATIONS, paymentId, reservation, {
           exists: false,
@@ -1709,7 +1843,14 @@ async function createPushPayment(
   const store = new FirestoreAdmin(env);
 
   try {
-    if (!peyOperationsEnabled(env)) {
+    const mvpTestAuthorized = peyMvpTestAuthorized(
+      env,
+      businessId,
+      claims.sub,
+      "pey_push",
+    );
+
+    if (!peyOperationsEnabled(env) && !mvpTestAuthorized) {
       return fail(
         503,
         "PEY_OPERATIONS_DISABLED",
@@ -1757,7 +1898,7 @@ async function createPushPayment(
         "El negocio no tiene CoDi Push habilitado y una cuenta Pey activa.",
       );
     }
-    if (peyTestModeEnabled(env) && !peyTestBankAccountMatches(env, account)) {
+    if (mvpTestAuthorized && !peyTestBankAccountMatches(env, account)) {
       return fail(
         503,
         "PEY_TEST_BANK_ACCOUNT_MISMATCH",
@@ -1889,7 +2030,7 @@ async function createPushPayment(
     });
 
     const totals = calculateSale(priced, discountPercent);
-    const testMode = peyTestModeEnabled(env);
+    const testMode = mvpTestAuthorized;
     const chargeAmount = testMode ? 0.01 : totals.total;
 
     // Revalidamos la cuenta directamente con Pey antes de solicitar el pago.
@@ -2050,6 +2191,10 @@ async function createPushPayment(
         );
       }
 
+      const mvpUsageWrite = mvpTestAuthorized
+        ? await reservePeyMvpOperation(store, transaction, createdAt)
+        : undefined;
+
       const freshProducts = await Promise.all(
         requested.map((line) =>
           store.get("products", line.productId, transaction),
@@ -2094,6 +2239,7 @@ async function createPushPayment(
       }
 
       const writes: Record<string, unknown>[] = [
+        ...(mvpUsageWrite ? [mvpUsageWrite] : []),
         store.writeDocument(PAYMENTS, paymentId, payment, { exists: false }),
         store.writeDocument(INVENTORY_RESERVATIONS, paymentId, reservation, {
           exists: false,

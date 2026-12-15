@@ -17,6 +17,8 @@ FIREBASE_PROJECT_ID = "digitalizandomx-202fe"
 R2_PUBLIC_BASE_URL = "https://pub-c6e290a996204d57adf7a4848b5138a8.r2.dev"
 PEY_ENABLED = "false"
 PEY_PLATFORM_MERCHANT_ACCOUNTS_APPROVED = "false"
+PEY_MVP_TEST_ENABLED = "false"
+PEY_MVP_TEST_PROVIDER_APPROVED = "false"
 
 [[r2_buckets]]
 binding = "MEDIA_BUCKET"
@@ -36,6 +38,8 @@ FIREBASE_PROJECT_ID = "digitalizandomx-202fe"
 R2_PUBLIC_BASE_URL = ""
 PEY_ENABLED = "false"
 PEY_PLATFORM_MERCHANT_ACCOUNTS_APPROVED = "false"
+PEY_MVP_TEST_ENABLED = "false"
+PEY_MVP_TEST_PROVIDER_APPROVED = "false"
 
 [[env.staging.r2_buckets]]
 binding = "MEDIA_BUCKET"
@@ -61,6 +65,8 @@ R2_PUBLIC_BASE_URL = "https://pub-83e1d6c592924e2d89c763e55cc11ba8.r2.dev/"
 
 PEY_ENABLED = "false"
 PEY_PLATFORM_MERCHANT_ACCOUNTS_APPROVED = "false"
+PEY_MVP_TEST_ENABLED = "false"
+PEY_MVP_TEST_PROVIDER_APPROVED = "false"
 
 [[env.production.r2_buckets]]
 binding = "MEDIA_BUCKET"
