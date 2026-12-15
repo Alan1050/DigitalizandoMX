@@ -21,6 +21,21 @@ export interface PeyBankAccountInput {
   taxId?: string;
 }
 
+export interface PeyCodiPushInput {
+  amount: number;
+  phoneNumber: string;
+  concept: string;
+  expiration: number;
+  numRef: string;
+  bankAccountId: string;
+  metadata: Record<string, string>;
+}
+
+export interface PeyCodiPushResponse {
+  transactionId: string;
+  codiId: string;
+}
+
 export interface PeyBankAccount {
   id: string;
   alias?: string;
@@ -68,7 +83,12 @@ export class PeyClient {
   }
 
   static fromEnv(env: Env) {
-    if (!env.PEY_API_KEY) throw new PeyApiError(503, 'PEY_NOT_CONFIGURED', 'Pey no está configurado en el Worker.');
+    if (!env.PEY_API_KEY)
+      throw new PeyApiError(
+        503,
+        "PEY_NOT_CONFIGURED",
+        "Pey no está configurado en el Worker.",
+      );
     return new PeyClient(env.PEY_API_KEY);
   }
 
@@ -80,60 +100,103 @@ export class PeyClient {
         ...init,
         signal: controller.signal,
         headers: {
-          Accept: 'application/json',
+          Accept: "application/json",
           Authorization: `Bearer ${this.apiKey}`,
-          ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+          ...(init.body ? { "Content-Type": "application/json" } : {}),
           ...init.headers,
         },
       });
-      const body = await response.json().catch(() => undefined) as unknown;
+      const body = (await response.json().catch(() => undefined)) as unknown;
       if (!response.ok) {
-        const detail = body && typeof body === 'object' && 'error' in body
-          ? (body as { error?: { type?: unknown; message?: unknown } }).error
-          : undefined;
+        const detail =
+          body && typeof body === "object" && "error" in body
+            ? (body as { error?: { type?: unknown; message?: unknown } }).error
+            : undefined;
         throw new PeyApiError(
           response.status,
-          typeof detail?.type === 'string' ? detail.type : 'PEY_REQUEST_FAILED',
-          typeof detail?.message === 'string' ? detail.message.slice(0, 240) : `Pey respondió HTTP ${response.status}.`,
+          typeof detail?.type === "string" ? detail.type : "PEY_REQUEST_FAILED",
+          typeof detail?.message === "string"
+            ? detail.message.slice(0, 240)
+            : `Pey respondió HTTP ${response.status}.`,
         );
       }
       return body as T;
     } catch (error) {
       if (error instanceof PeyApiError) throw error;
-      throw new PeyApiError(502, 'PEY_CONNECTION_FAILED', error instanceof Error && error.name === 'AbortError' ? 'Pey no respondió dentro del tiempo permitido.' : 'No fue posible conectar con Pey.');
+      throw new PeyApiError(
+        502,
+        "PEY_CONNECTION_FAILED",
+        error instanceof Error && error.name === "AbortError"
+          ? "Pey no respondió dentro del tiempo permitido."
+          : "No fue posible conectar con Pey.",
+      );
     } finally {
       clearTimeout(timeout);
     }
   }
 
   registerBankAccount(input: PeyBankAccountInput) {
-    return this.request<PeyBankAccount>('/bank-account', { method: 'POST', body: JSON.stringify(input) });
+    return this.request<PeyBankAccount>("/bank-account", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
   }
 
   getBankAccount(id: string) {
-    return this.request<PeyBankAccount>(`/bank-account/${encodeURIComponent(id)}`);
+    return this.request<PeyBankAccount>(
+      `/bank-account/${encodeURIComponent(id)}`,
+    );
   }
 
   createCodiQr(input: PeyQrInput) {
-    return this.request<PeyQrResponse>('/codi/qr', { method: 'POST', body: JSON.stringify({ ...input, generateImage: false }) });
+    return this.request<PeyQrResponse>("/codi/qr", {
+      method: "POST",
+      body: JSON.stringify({ ...input, generateImage: false }),
+    });
+  }
+  
+  createCodiPush(input: PeyCodiPushInput) {
+    return this.request<PeyCodiPushResponse>("/codi/pn", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
   }
 
   getCodiQrTransactions(id: string, nextToken?: string) {
-    const query = nextToken ? `?nextToken=${encodeURIComponent(nextToken)}` : '';
-    return this.request<{ items: PeyQrTransaction[]; nextToken?: string | null }>(`/transaction/codi/qr/${encodeURIComponent(id)}${query}`);
+    const query = nextToken
+      ? `?nextToken=${encodeURIComponent(nextToken)}`
+      : "";
+    return this.request<{
+      items: PeyQrTransaction[];
+      nextToken?: string | null;
+    }>(`/transaction/codi/qr/${encodeURIComponent(id)}${query}`);
   }
 
   /** Contract is implemented for future use, but routing to a merchant account is unresolved. */
-  createPaymentLink(input: { amount: number; successUrl: string; backUrl: string; hasTip?: boolean; clientReferenceId?: string; metadata?: Record<string, string | number | boolean | null> }) {
-    return this.request<{ id: string; url: string }>('/payment-link/create', { method: 'POST', body: JSON.stringify(input) });
+  createPaymentLink(input: {
+    amount: number;
+    successUrl: string;
+    backUrl: string;
+    hasTip?: boolean;
+    clientReferenceId?: string;
+    metadata?: Record<string, string | number | boolean | null>;
+  }) {
+    return this.request<{ id: string; url: string }>("/payment-link/create", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
   }
 
   getPaymentLink(id: string) {
-    return this.request<Record<string, unknown>>(`/payment-link/${encodeURIComponent(id)}`);
+    return this.request<Record<string, unknown>>(
+      `/payment-link/${encodeURIComponent(id)}`,
+    );
   }
 
   getTransaction(id: string) {
-    return this.request<Record<string, unknown>>(`/transaction/${encodeURIComponent(id)}`);
+    return this.request<Record<string, unknown>>(
+      `/transaction/${encodeURIComponent(id)}`,
+    );
   }
 }
 

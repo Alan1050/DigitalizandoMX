@@ -148,7 +148,11 @@ const submitAccount = async (
   const changeCodi = async (enabled: boolean) => {
     if (!activeBusiness) return;
     setSaving(true);
-    try { const response = await setPeyCodiEnabled(activeBusiness.businessId, enabled); setAccount(response.data); }
+    try { const response = await setPeyCodiEnabled(
+      activeBusiness.businessId,
+      enabled,
+      enabled,
+    ); setAccount(response.data); }
     catch (error) { showToast({ variant: 'danger', title: 'No se pudo actualizar CoDi', description: error instanceof Error ? error.message : 'Inténtalo de nuevo.' }); }
     finally { setSaving(false); }
   };

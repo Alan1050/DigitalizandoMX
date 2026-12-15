@@ -39,7 +39,7 @@ PEY_PLATFORM_MERCHANT_ACCOUNTS_APPROVED = "false"
 
 [[env.staging.r2_buckets]]
 binding = "MEDIA_BUCKET"
-bucket_name = "REPLACE_WITH_EXISTING_STAGING_BUCKET_NAME"
+bucket_name = "negocios"
 
 # ==========================================
 # PRODUCCIÓN
@@ -52,6 +52,9 @@ name = "digitalizandomx-api-production"
 APP_ENV = "production"
 CORS_ALLOWED_ORIGINS = "https://digitalizandomx.online"
 FIREBASE_PROJECT_ID = "digitalizandomx-202fe"
+PEY_API_KEY_ID = "01M9S98YC5B7YQ467QHKJG4FW9"
+PEY_TEST_MODE = "true"
+PEY_TEST_BANK_ACCOUNT_ID = "01M9S6JX4415QDT3YS24R7FZT3"
 
 # REEMPLAZAR cuando configuremos la URL pública del bucket
 R2_PUBLIC_BASE_URL = "https://pub-83e1d6c592924e2d89c763e55cc11ba8.r2.dev/"
