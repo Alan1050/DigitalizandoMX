@@ -226,7 +226,13 @@ const POSPage = () => {
     const businessId = activeBusiness?.businessId;
     if (!businessId) return;
     void getPeyAccount(businessId).then(({ data }) => {
-      if (!cancelled) setPeyQrAvailability({ businessId, enabled: data.codiStatus === 'ACTIVE' && data.enabledMethods.codiQr });
+    if (!cancelled)
+      setPeyQrAvailability({
+        businessId,
+        enabled:
+          data.testAuthorization?.qr === true ||
+          (data.codiStatus === "ACTIVE" && data.enabledMethods.codiQr),
+      });      
     }).catch(() => { if (!cancelled) setPeyQrAvailability({ businessId, enabled: false }); });
     return () => { cancelled = true; };
   }, [activeBusiness?.businessId]);

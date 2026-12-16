@@ -261,12 +261,13 @@ function peyTestBankAccountMatches(
 
 type PeyMvpTestFlow = "pey_qr" | "pey_push";
 
-function peyMvpTestAuthorized(
+async function peyMvpTestAuthorized(
+  store: FirestoreAdmin,
   env: Env,
   businessId: string,
   ownerId: string,
   flow: PeyMvpTestFlow,
-): boolean {
+): Promise<boolean> {
   if (
     env.PEY_MVP_TEST_ENABLED !== "true" ||
     env.PEY_MVP_TEST_PROVIDER_APPROVED !== "true" ||
@@ -284,40 +285,29 @@ function peyMvpTestAuthorized(
     return false;
   }
 
-  let allowedBusinesses: unknown;
+  const account = await store.get(ACCOUNTS, businessId);
 
-  try {
-    allowedBusinesses = JSON.parse(
-      clean(env.PEY_MVP_TEST_ALLOWED_BUSINESSES_JSON, 4096),
-    );
-  } catch {
+  if (!account || !accountMatchesBusiness(account, businessId, ownerId)) {
     return false;
   }
 
-  if (
-    !Array.isArray(allowedBusinesses) ||
-    allowedBusinesses.length < 1 ||
-    allowedBusinesses.length > 3
-  ) {
-    return false;
-  }
+  const authorization = account?.testAuthorization as
+    | Record<string, unknown>
+    | undefined;
 
-  return allowedBusinesses.some((entry: unknown) => {
-    if (
-      !entry ||
-      typeof entry !== "object" ||
-      Array.isArray(entry)
-    ) {
-      return false;
-    }
+  const flows = authorization?.flows;
 
-    const business = entry as Record<string, unknown>;
-
-    return (
-      clean(business.businessId, 150) === businessId &&
-      clean(business.ownerId, 128) === ownerId
-    );
-  });
+  return Boolean(
+    authorization?.enabled === true &&
+    authorization?.mode === "mvp" &&
+    Array.isArray(flows) &&
+    flows.includes(flow) &&
+    typeof authorization.authorizedBy === "string" &&
+    authorization.authorizedBy.trim().length > 0 &&
+    typeof authorization.authorizedAt === "string" &&
+    authorization.authorizedAt.trim().length > 0 &&
+    peyTestBankAccountMatches(env, account),
+  );
 }
 
 function hasLocalConsent(account?: Record<string, unknown>) {
@@ -400,6 +390,43 @@ function accountData(
 
   const codiEnabled = methods?.codiQr === true;
   const codiPushEnabled = methods?.codiPush === true;
+
+  const testAuthorization = account?.testAuthorization as
+    | Record<string, unknown>
+    | undefined;
+  const testFlows = Array.isArray(testAuthorization?.flows)
+    ? testAuthorization.flows
+    : [];
+
+  const testModeAvailable =
+    env.PEY_MVP_TEST_ENABLED === "true" &&
+    env.PEY_MVP_TEST_PROVIDER_APPROVED === "true" &&
+    env.PEY_ENABLED === "false" &&
+    env.PEY_PLATFORM_MERCHANT_ACCOUNTS_APPROVED === "false" &&
+    env.PEY_TEST_MODE === "true" &&
+    Boolean(env.PEY_API_KEY && env.PEY_API_KEY_ID && env.PEY_WEBHOOK_SECRET);
+
+  const testAuthorizationValid = Boolean(
+    testModeAvailable &&
+    account &&
+    accountMatchesBusiness(account, businessId, ownerId) &&
+    testAuthorization?.enabled === true &&
+    testAuthorization?.mode === "mvp" &&
+    typeof testAuthorization.authorizedBy === "string" &&
+    testAuthorization.authorizedBy.trim() &&
+    typeof testAuthorization.authorizedAt === "string" &&
+    testAuthorization.authorizedAt.trim() &&
+    peyTestBankAccountMatches(env, account)
+  );
+
+  const testQrEnabled =
+    testAuthorizationValid && testFlows.includes("pey_qr") &&
+    accountActive && codiEnabled;
+
+  const testPushEnabled =
+    testAuthorizationValid && testFlows.includes("pey_push") &&
+    accountActive && codiPushEnabled;
+
   // Consent collected by DigitalizandoMX is not Pey approval. Keep these facts
   // separate so UI state cannot imply authorization from a local checkbox.
   const merchantAuthorized = providerOnboardingVerified;
@@ -426,6 +453,11 @@ function accountData(
       internalStatus: null,
       localConsentRecorded: false,
       providerOnboardingVerified: false,
+      testAuthorization: {
+        enabled: false,
+        qr: false,
+        push: false,
+      },
       enabledMethods: {
         codiQr: methods?.codiQr === true,
         codiPush: methods?.codiPush === true,
@@ -454,6 +486,11 @@ function accountData(
     codiPushEnabled,
     localConsentRecorded,
     providerOnboardingVerified,
+    testAuthorization: {
+      enabled: testAuthorizationValid,
+      qr: testQrEnabled,
+      push: testPushEnabled,
+    },
     statusMessage: account.statusMessage,
     alias: account.alias,
     accountName: account.accountName,
@@ -1007,7 +1044,8 @@ async function createQrPayment(
 ) {
   const store = new FirestoreAdmin(env);
   try {
-    const singleTestAuthorized = peyMvpTestAuthorized(
+    const singleTestAuthorized = await peyMvpTestAuthorized(
+      store,
       env,
       businessId,
       claims.sub,
@@ -1040,8 +1078,9 @@ async function createQrPayment(
     if (
       !account ||
       providerStatus(account) !== "ACTIVE" ||
-      !hasLocalConsent(account) ||
-      !hasProviderOnboardingEvidence(account) ||
+      (!singleTestAuthorized &&
+        (!hasLocalConsent(account) ||
+          !hasProviderOnboardingEvidence(account))) ||
       enabledMethods?.codiQr !== true ||
       !account.bankAccountId
     ) {
@@ -1843,7 +1882,8 @@ async function createPushPayment(
   const store = new FirestoreAdmin(env);
 
   try {
-    const mvpTestAuthorized = peyMvpTestAuthorized(
+    const mvpTestAuthorized = await peyMvpTestAuthorized(
+      store,
       env,
       businessId,
       claims.sub,
@@ -1887,8 +1927,9 @@ async function createPushPayment(
     if (
       !account ||
       providerStatus(account) !== "ACTIVE" ||
-      !hasLocalConsent(account) ||
-      !hasProviderOnboardingEvidence(account) ||
+      (!mvpTestAuthorized &&
+        (!hasLocalConsent(account) ||
+          !hasProviderOnboardingEvidence(account))) ||
       enabledMethods?.codiPush !== true ||
       !account.bankAccountId
     ) {

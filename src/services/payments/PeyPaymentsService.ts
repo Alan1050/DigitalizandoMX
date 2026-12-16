@@ -39,6 +39,11 @@ export interface PeyAccountView {
   createdAt?: string;
   updatedAt?: string;
   lastValidatedAt?: string;
+  testAuthorization?: {
+    enabled: boolean;
+    qr: boolean;
+    push: boolean;
+  };
 }
 
 export interface PeyPaymentDetailView {
