@@ -890,6 +890,12 @@ const enabledMethods = {
           "BANK_ACCOUNT_NOT_FOUND",
           "El negocio no tiene una cuenta Pey registrada.",
         );
+      console.log("Pey account ID diagnostic", {
+        matchesTestAccount:
+          String(current.bankAccountId) === String(env.PEY_TEST_BANK_ACCOUNT_ID ?? ""),
+        storedIdLength: String(current.bankAccountId).length,
+        configuredIdLength: String(env.PEY_TEST_BANK_ACCOUNT_ID ?? "").length,
+      });
       const provider = PeyClient.fromEnv(env);
       const latest = await provider.getBankAccount(
         String(current.bankAccountId),
