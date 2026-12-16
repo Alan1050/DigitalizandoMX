@@ -186,6 +186,17 @@ function harness({
         codiQr: true,
         codiPush: codiPushEnabled,
       },
+      ...(singleTestMode
+        ? {
+            testAuthorization: {
+              enabled: true,
+              mode: "mvp",
+              flows: ["pey_qr", "pey_push"],
+              authorizedBy: "platform-operator-test",
+              authorizedAt: new Date().toISOString(),
+            },
+          }
+        : {}),
     });
   }
 

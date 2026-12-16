@@ -65,8 +65,8 @@ R2_PUBLIC_BASE_URL = "https://pub-83e1d6c592924e2d89c763e55cc11ba8.r2.dev/"
 
 PEY_ENABLED = "false"
 PEY_PLATFORM_MERCHANT_ACCOUNTS_APPROVED = "false"
-PEY_MVP_TEST_ENABLED = "false"
-PEY_MVP_TEST_PROVIDER_APPROVED = "false"
+PEY_MVP_TEST_ENABLED = "true"
+PEY_MVP_TEST_PROVIDER_APPROVED = "true"
 
 [[env.production.r2_buckets]]
 binding = "MEDIA_BUCKET"

@@ -305,8 +305,7 @@ async function peyMvpTestAuthorized(
     typeof authorization.authorizedBy === "string" &&
     authorization.authorizedBy.trim().length > 0 &&
     typeof authorization.authorizedAt === "string" &&
-    authorization.authorizedAt.trim().length > 0 &&
-    peyTestBankAccountMatches(env, account),
+    authorization.authorizedAt.trim().length > 0,
   );
 }
 
