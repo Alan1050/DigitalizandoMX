@@ -67,6 +67,9 @@ const AppLayout = () => {
     items.push({ name: 'Sistemas de mi negocio', icon: Settings2, path: '/app/systems' });
     items.push({ name: 'Configuración', icon: Settings, path: '/app/settings' });
     items.push({ name: "Mi negocio", icon: Store, path: "/app/business" });
+
+    items.push({ name: "AuraFest", icon: ExternalLink, path: "/" });
+    items.push({ name: "MoneyStreet", icon: ExternalLink, path: "/" });
     return items;
   }, [activeBusiness?.enabledSystems]);
 
