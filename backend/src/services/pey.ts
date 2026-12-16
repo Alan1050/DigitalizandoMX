@@ -50,7 +50,7 @@ export interface PeyQrInput {
   concept: string;
   expiration: number;
   numRef: string;
-  bankAccountId: string;
+  bankAccountId?: string;
   metadata: Record<string, string>;
 }
 

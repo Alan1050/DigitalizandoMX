@@ -1559,7 +1559,9 @@ async function createQrPayment(
         concept: `DMX ${paymentId.slice(0, 32)}`,
         expiration: 600,
         numRef: String((digits[0] % 9_999_999) + 1),
-        bankAccountId: String(account.bankAccountId),
+        ...(singleTestAuthorized
+          ? {}
+          : { bankAccountId: String(account.bankAccountId) }),
         metadata: { digitalizandoPaymentId: paymentId, businessId },
       });
       providerCreated = created;
@@ -3493,7 +3495,7 @@ async function applyVerifiedPeyTransaction(
   const eventType =
     flow === "pey_qr" ? "codi.qr.payment_received" : "codi.pn.payment_received";
 
-  if (!resourceId || !transactionId || !accountId) {
+  if (!resourceId || !transactionId || (flow === "pey_push" && !accountId)) {
     throw new PosError(
       400,
       "INVALID_PROVIDER_EVENT",
@@ -3514,7 +3516,7 @@ async function applyVerifiedPeyTransaction(
   }
 
   if (
-    reference.bankAccountId !== accountId ||
+    (accountId && reference.bankAccountId !== accountId) ||
     reference.providerResourceType !== expectedResourceType ||
     reference.providerReference !== qrId
   ) {
@@ -3539,7 +3541,7 @@ async function applyVerifiedPeyTransaction(
     payment.flow !== flow ||
     !paymentReferenceMatches ||
     payment.businessId !== reference.businessId ||
-    payment.bankAccountId !== accountId
+    (accountId && payment.bankAccountId !== accountId)
   ) {
     throw new PosError(
       409,
@@ -4311,7 +4313,7 @@ async function peyWebhook(request: Request, env: Env) {
         providerTransaction.payableType !== expectedPayableType ||
         (flow === "pey_qr" && providerTransaction.payableId !== resourceId) ||
         providerTransaction.currency !== "MXN" ||
-        !accountId ||
+        (!accountId && flow === "pey_push") ||
         !amountMinor ||
         amountMinor !== eventAmountMinor
       ) {
@@ -4353,7 +4355,7 @@ async function peyWebhook(request: Request, env: Env) {
               amountMinor,
               currency: "MXN",
               providerStatus: "PAID",
-              bankAccountIdHash: await sha256Hex(accountId),
+              bankAccountIdHash: accountId ? await sha256Hex(accountId) : null,
               reconciliationStatus: "unmatched_reference",
               receivedAt: nowIso(),
             },
