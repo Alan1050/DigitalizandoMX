@@ -143,6 +143,10 @@ export class PeyClient {
       console.error("Pey API transport failure", {
         operation,
         errorName: error instanceof Error ? error.name : "UnknownError",
+        errorMessage:
+          error instanceof Error
+            ? error.message.slice(0, 200)
+            : "Unknown error",
         causeCode,
         timedOut: error instanceof Error && error.name === "AbortError",
         elapsedMs: Date.now() - startedAt,
