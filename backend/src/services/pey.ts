@@ -94,6 +94,7 @@ export class PeyClient {
 
   private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
     const controller = new AbortController();
+    const startedAt = Date.now();
     const timeout = setTimeout(() => controller.abort(), 12_000);
     try {
       const response = await this.fetcher(`${this.origin}${path}`, {
@@ -123,6 +124,30 @@ export class PeyClient {
       return body as T;
     } catch (error) {
       if (error instanceof PeyApiError) throw error;
+
+      const operation =
+        path === "/codi/qr"
+          ? "create_codi_qr"
+          : path.startsWith("/bank-account/")
+            ? "get_bank_account"
+            : "pey_api_request";
+      const cause =
+        error instanceof Error
+          ? (error as Error & { cause?: unknown }).cause
+          : undefined;
+      const causeCode =
+        cause && typeof cause === "object" && "code" in cause
+          ? String((cause as { code: unknown }).code).slice(0, 80)
+          : undefined;
+
+      console.error("Pey API transport failure", {
+        operation,
+        errorName: error instanceof Error ? error.name : "UnknownError",
+        causeCode,
+        timedOut: error instanceof Error && error.name === "AbortError",
+        elapsedMs: Date.now() - startedAt,
+      });
+
       throw new PeyApiError(
         502,
         "PEY_CONNECTION_FAILED",
