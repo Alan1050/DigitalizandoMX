@@ -78,7 +78,7 @@ export class PeyClient {
     origin = PEY_API_ORIGIN,
   ) {
     this.apiKey = apiKey;
-    this.fetcher = fetcher;
+    this.fetcher = fetcher.bind(globalThis);  
     this.origin = origin;
   }
 
