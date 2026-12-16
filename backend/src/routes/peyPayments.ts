@@ -1194,6 +1194,7 @@ async function createQrPayment(
     const totals = calculateSale(priced, discountPercent);
     const testMode = singleTestAuthorized;
     const chargeAmount = testMode ? 0.01 : totals.total;
+    if (!singleTestAuthorized) {
     // Do not rely solely on an old ACTIVE status cached in Firestore. Pey's GET
     // response includes bank data; only compare the expected identifiers/name
     // and discard the full response (especially CLABE/RFC) immediately.
@@ -1314,6 +1315,8 @@ async function createQrPayment(
         ["providerStatus", "lastValidatedAt", "statusMessage", "updatedAt"],
       ),
     ]);
+
+    }
     const createdAt = nowIso();
     const reservationExpiresAt = new Date(Date.now() + 600_000);
     const folio = `POS-${createdAt.slice(0, 10).replace(/-/g, "")}-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
