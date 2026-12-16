@@ -1006,10 +1006,8 @@ const POSPage = () => {
                 </div>
               </button>
             ) : (
-              <Alert variant="info" title="QR de Pey no habilitado">
-                Para cobrar por CoDi, la cuenta del negocio debe estar aprobada
-                por Pey y CoDi activado en Configuración de pagos.
-              </Alert>
+              <>
+              </>
             )}
             {peyQrError && (
               <Alert variant="danger" title="No se pudo crear el cobro">
@@ -1419,14 +1417,6 @@ const POSPage = () => {
           />
         </div>
 
-        {!isOnline && (
-          <Alert variant="warning" title="POS sin conexión">
-            El catálogo y el historial se ocultaron hasta reconectar. Puedes
-            conservar el borrador del carrito mientras esta pestaña permanezca
-            abierta, pero no se permiten ventas, cobros, cancelaciones ni
-            ajustes de inventario sin conexión.
-          </Alert>
-        )}
 
         {loadError && (
           <Alert
