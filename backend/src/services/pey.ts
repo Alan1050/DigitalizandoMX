@@ -113,6 +113,11 @@ export class PeyClient {
           body && typeof body === "object" && "error" in body
             ? (body as { error?: { type?: unknown; message?: unknown } }).error
             : undefined;
+        console.error("Pey API response error", {
+          status: response.status,
+          providerCode: typeof detail?.type === "string" ? detail.type : "PEY_REQUEST_FAILED",
+          providerMessage: typeof detail?.message === "string" ? detail.message.slice(0, 200) : "Sin mensaje del proveedor",
+        });
         throw new PeyApiError(
           response.status,
           typeof detail?.type === "string" ? detail.type : "PEY_REQUEST_FAILED",
